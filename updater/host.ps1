@@ -52,6 +52,7 @@ function Run-Git([string[]]$gitArgs, [int]$timeoutMs = 45000) {
         $quoted = ($gitArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join " "
         $p = Start-Process -FilePath $gitExe -ArgumentList $quoted -WorkingDirectory $projectRoot -NoNewWindow -PassThru `
             -RedirectStandardInput $inF -RedirectStandardOutput $outF -RedirectStandardError $errF
+        $null = $p.Handle
         if (-not $p.WaitForExit($timeoutMs)) {
             & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null
             return [pscustomobject]@{ Code = 124; Out = ""; Err = "Таймаут ожидания GitHub" }
