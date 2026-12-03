@@ -1,0 +1,14 @@
+# Временные файлы, логи, видео и локальные секреты
+*.mp4
+*.webm
+*.ogg
+*.wav
+*.mkv
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+updater/config.local.json
+updater/ru.aleksey.tabrecorder.json
+updater/logs/
+node_modules/

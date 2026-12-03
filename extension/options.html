@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Настройки - Запись вкладок</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="page">
+    <header class="top-bar">
+      <div class="brand">
+        <img src="icons/icon-48.png" alt="" class="logo">
+        <div>
+          <h1>Запись вкладок</h1>
+          <p class="subtitle">Версия <span id="versionLabel">1.0.0</span> · Настройки сохраняются автоматически</p>
+        </div>
+      </div>
+      <div id="saveBadge" class="save-badge">Сохранено</div>
+    </header>
+
+    <!-- 1. Качество и формат -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Качество и формат видео</h2>
+        <span id="sizeEstimatePill" class="pill">около 220 МБ/ч</span>
+      </div>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>Режим качества</span>
+          <select id="preset"></select>
+        </label>
+        <label class="field">
+          <span>Формат файла</span>
+          <select id="containerFormat">
+            <option value="mp4">MP4 (открывается везде и в Telegram)</option>
+            <option value="webm">WebM VP9 (максимальное сжатие)</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="customQualityBox" class="custom-box">
+        <div class="grid-4">
+          <label class="field">
+            <span>Разрешение</span>
+            <select id="customResolution">
+              <option value="1920x1080">1080p (Full HD)</option>
+              <option value="1280x720">720p (HD)</option>
+              <option value="2560x1440">1440p (2K)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Кадров в сек.</span>
+            <input id="customFps" type="number" min="2" max="60" step="1">
+          </label>
+          <label class="field">
+            <span>Видео (кбит/с)</span>
+            <input id="customVideoKbps" type="number" min="150" max="6000" step="50">
+          </label>
+          <label class="field">
+            <span>Звук (кбит/с)</span>
+            <input id="customAudioKbps" type="number" min="32" max="192" step="16">
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Звук и микрофон -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Звук и микрофон</h2>
+        <button id="refreshMicsBtn" class="btn btn-secondary" type="button">Проверить и обновить микрофоны</button>
+      </div>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>Микрофон</span>
+          <select id="micDeviceId">
+            <option value="default">По умолчанию в системе</option>
+          </select>
+        </label>
+        <div class="sliders-col">
+          <label class="field">
+            <span>Громкость вкладки: <strong id="tabVolLabel">100%</strong></span>
+            <input id="tabVolume" type="range" min="0" max="2" step="0.05">
+          </label>
+          <label class="field">
+            <span>Громкость микрофона: <strong id="micVolLabel">115%</strong></span>
+            <input id="micVolume" type="range" min="0" max="2" step="0.05">
+          </label>
+        </div>
+      </div>
+
+      <div class="checks">
+        <label class="check-row">
+          <input id="splitStereoChannels" type="checkbox">
+          <div>
+            <strong>Разделить голос и собеседников по каналам (для WhisperX)</strong>
+            <p>Левый канал - ваш микрофон, правый - звук вкладки. Помогает идеально отличать ваши реплики при расшифровке.</p>
+          </div>
+        </label>
+        <label class="check-row">
+          <input id="noiseSuppression" type="checkbox">
+          <div>
+            <strong>Шумоподавление микрофона</strong>
+            <p>Снижает фоновый шум вентиляторов ноутбука и клавиатуры.</p>
+          </div>
+        </label>
+        <label class="check-row">
+          <input id="echoCancellation" type="checkbox">
+          <div>
+            <strong>Эхоподавление</strong>
+            <p>Полезно, если слушаете созвон через динамики без наушников.</p>
+          </div>
+        </label>
+      </div>
+    </section>
+
+    <!-- 3. Сайты встреч и авто-стоп -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Сайты встреч и авто-стоп</h2>
+      </div>
+      <p class="note">
+        Из-за правил безопасности Chrome запись экрана нельзя запустить совсем скрытно без нажатия. При входе в комнату на сайте из списка ниже расширение сразу покажет напоминание: один раз нажимаете <kbd>Alt+R</kbd> - и запись пошла. Завершается и сохраняется она полностью автоматически.
+      </p>
+
+      <div class="checks">
+        <label class="check-row">
+          <input id="meetingWatchEnabled" type="checkbox">
+          <div>
+            <strong>Отслеживать вход на сайты встреч</strong>
+            <p>Показывать плашку-напоминание при входе в звонок и подсвечивать значок расширения.</p>
+          </div>
+        </label>
+        <label class="check-row">
+          <input id="autoStopOnMeetingEnd" type="checkbox">
+          <div>
+            <strong>Авто-стоп при завершении встречи</strong>
+            <p>Останавливает и сохраняет запись, когда вы нажали «положить трубку» или вышли из комнаты Jitsi / Zoom / Телемоста.</p>
+          </div>
+        </label>
+        <label class="check-row">
+          <input id="autoStopOnTabClose" type="checkbox">
+          <div>
+            <strong>Авто-стоп при закрытии вкладки</strong>
+            <p>Если закрыть вкладку созвона, всё записанное сразу сохранится на диск.</p>
+          </div>
+        </label>
+        <label class="check-row">
+          <input id="autoStopOnDomainLeave" type="checkbox">
+          <div>
+            <strong>Авто-стоп при переходе на другой сайт</strong>
+            <p>Останавливает запись, если в записываемой вкладке открыть другой домен.</p>
+          </div>
+        </label>
+      </div>
+
+      <div class="grid-2 mt-12">
+        <label class="field">
+          <span>Авто-стоп при полной тишине</span>
+          <select id="autoStopSilenceMin">
+            <option value="0">Выключено</option>
+            <option value="3">Через 3 минуты тишины</option>
+            <option value="5">Через 5 минут тишины</option>
+            <option value="10">Через 10 минут тишины</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Повторное напоминание на встрече (сек.)</span>
+          <input id="remindAgainAfterSec" type="number" min="15" max="600" step="15">
+        </label>
+      </div>
+
+      <div class="sites-box">
+        <div class="sites-head">Список сайтов встреч (подстрока адреса или домен)</div>
+        <div id="sitesList" class="sites-list"></div>
+        <div class="add-site-row">
+          <input id="newSitePattern" type="text" placeholder="Например: meet.company.ru или jitsi.domain.ru">
+          <input id="newSiteLabel" type="text" placeholder="Название (необязательно)">
+          <button id="addSiteBtn" class="btn btn-primary" type="button">Добавить</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Файлы, Jitsi и полезные функции -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Файлы и дополнительные возможности</h2>
+        <button id="shortcutsBtn" class="btn btn-secondary" type="button">Горячие клавиши Chrome</button>
+      </div>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>Подпапка в «Загрузках»</span>
+          <input id="saveSubfolder" type="text" placeholder="TabRecorder">
+        </label>
+        <label class="field">
+          <span>Шаблон имени ({date}, {time}, {title})</span>
+          <input id="filenameTemplate" type="text" placeholder="{date}_{time}_{title}">
+        </label>
+      </div>
+      <div id="filenamePreview" class="preview-line"></div>
+
+      <div class="checks mt-12">
+        <label class="check-row">
+          <input id="jitsiTrackerEnabled" type="checkbox">
+          <div>
+            <strong>Модуль Jitsi: участники, кто когда говорил и чат</strong>
+            <p>Рядом с видео сохраняет файл заметок со списком участников, таймкодами говорящих и ссылками из чата.</p>
+          </div>
+        </label>
+        <label class="check-row">
+          <input id="highlightClicks" type="checkbox">
+          <div>
+            <strong>Подсвечивать клики мыши</strong>
+            <p>Удобно при записи обхода тестовых стендов и коротких инструкций.</p>
+          </div>
+        </label>
+      </div>
+    </section>
+
+    <!-- 5. Автообновление с GitHub -->
+    <section class="section">
+      <div class="section-head">
+        <h2>Автообновление через GitHub</h2>
+        <span id="updaterStatusPill" class="pill pill-muted">Проверяем...</span>
+      </div>
+      <p class="note">
+        На каждом ноутбуке и ПК один раз запускается <code>Установить.cmd</code> без прав администратора. После этого расширение само забирает свежие версии из указанного репозитория GitHub.
+      </p>
+
+      <div class="grid-3">
+        <label class="field span-2">
+          <span>Адрес репозитория GitHub</span>
+          <input id="githubRepoUrl" type="url" placeholder="https://github.com/ваш-логин/TabRecorder.git">
+        </label>
+        <label class="field">
+          <span>Ветка</span>
+          <input id="githubBranch" type="text" placeholder="main">
+        </label>
+      </div>
+
+      <div class="update-bar">
+        <label class="inline-check">
+          <input id="autoUpdateEnabled" type="checkbox">
+          <span>Обновлять автоматически при запуске и каждые</span>
+          <input id="autoUpdateIntervalHours" type="number" min="1" max="72" class="tiny-num">
+          <span>ч.</span>
+        </label>
+        <button id="checkUpdateBtn" class="btn btn-primary" type="button">Проверить и обновить сейчас</button>
+      </div>
+      <div id="updateLog" class="preview-line"></div>
+    </section>
+  </div>
+
+  <script src="options.js" type="module"></script>
+</body>
+</html>

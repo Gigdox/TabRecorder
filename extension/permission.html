@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Доступ к микрофону - Запись вкладок</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f1f5f9;
+    }
+    .card {
+      width: min(440px, 92vw);
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35);
+    }
+    h1 { margin: 0 0 10px; font-size: 20px; font-weight: 600; }
+    p { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #cbd5e1; }
+    button {
+      width: 100%;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #ef4444;
+      color: #fff;
+      transition: background 0.15s ease;
+    }
+    button:hover { background: #dc2626; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .status { margin-top: 14px; font-size: 13px; color: #94a3b8; min-height: 20px; }
+    .status.ok { color: #4ade80; }
+    .status.err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Разрешите доступ к микрофону</h1>
+    <p>Чтобы записывать ваш голос вместе со звуком вкладки в фоне, Chrome просит подтвердить микрофон один раз. После этого вкладка закроется сама.</p>
+    <button id="grantBtn" type="button">Разрешить микрофон</button>
+    <div id="status" class="status"></div>
+  </main>
+  <script src="permission.js" type="module"></script>
+</body>
+</html>
