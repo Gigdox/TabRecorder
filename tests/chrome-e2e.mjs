@@ -188,23 +188,49 @@ try {
     await new Promise((r) => setTimeout(r, 250));
     const after = document.querySelectorAll('.site-item').length;
     const codecs = {
+      mp4High: MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.64002A,mp4a.40.2'),
+      mp4Main: MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.4D402A,mp4a.40.2'),
       mp4AvcAac: MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2'),
-      mp4AvcOpus: MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,opus'),
-      mp4Any: MediaRecorder.isTypeSupported('video/mp4'),
       webmVp9: MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus'),
       audioOpus: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
     };
+
+    // Живая проверка записи 1 сек с canvas + remuxFmp4ToFastStart прямо в браузере
+    const { remuxFmp4ToFastStart } = await import('./shared/mp4-faststart.js');
+    const cnv = document.createElement('canvas');
+    cnv.width = 640; cnv.height = 360;
+    const ctx2d = cnv.getContext('2d');
+    ctx2d.fillStyle = '#1e293b'; ctx2d.fillRect(0, 0, 640, 360);
+    const stream = cnv.captureStream(15);
+    const mime = codecs.mp4High ? 'video/mp4;codecs=avc1.64002A,mp4a.40.2' : 'video/mp4;codecs=avc1,mp4a.40.2';
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1500000, videoKeyFrameIntervalDuration: 1000 });
+    const rawParts = [];
+    rec.ondataavailable = (e) => { if (e.data.size) rawParts.push(e.data); };
+    rec.start(300);
+    for (let i = 0; i < 4; i++) {
+      ctx2d.fillStyle = i % 2 ? '#0ea5e9' : '#22c55e';
+      ctx2d.fillRect(20 * i, 20, 120, 80);
+      await new Promise((r) => setTimeout(r, 260));
+    }
+    await new Promise((resStop) => { rec.onstop = resStop; rec.stop(); });
+    for (const t of stream.getTracks()) t.stop();
+    const rawBlob = new Blob(rawParts, { type: mime });
+    const outChunks = [];
+    const remuxRes = await remuxFmp4ToFastStart(rawBlob, async (c) => outChunks.push(c));
     return {
       before,
       after,
       updaterPill: document.getElementById('updaterStatusPill')?.textContent,
       sizeEst: document.getElementById('sizeEstimatePill')?.textContent,
-      codecs
+      codecs,
+      remuxRes
     };
   })()`);
   assert.equal(opt.errors.length, 0, `Ошибки в options.html: ${opt.errors.join('; ')}`);
   assert.equal(optData.after, optData.before + 1, 'Добавление сайта встречи не сработало');
+  assert.equal(optData.remuxRes?.remuxed, true, 'Живой ремукс MP4 в браузере должен сработать');
   console.log(`  OK: options.html (сайты ${optData.before} -> ${optData.after}, обновлятор: "${optData.updaterPill}")`);
+  console.log(`  OK: Живой ремукс MP4 для перемотки (${optData.remuxRes.totalBytes} байт)`);
   console.log(`  OK: Поддерживаемые кодеки Chrome: ${JSON.stringify(optData.codecs)}`);
   console.log('\nЖивая проверка в Chrome пройдена без ошибок.');
 } finally {

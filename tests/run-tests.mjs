@@ -21,6 +21,7 @@ import {
   matchMeetingSite,
   resolveCaptureProfile
 } from '../extension/shared/config.js';
+import { remuxFmp4ToFastStart } from '../extension/shared/mp4-faststart.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -79,12 +80,13 @@ test('все .cmd батники сохранены строго с Windows CRLF
 
 console.log('2. Проверка логики настроек, пресетов и сопоставления сайтов');
 
-test('пресет по умолчанию даёт 1080p 12 к/с и адекватный вес', () => {
+test('пресет по умолчанию даёт 1080p 15 к/с с приоритетом резкости букв', () => {
   const p = resolveCaptureProfile(DEFAULT_SETTINGS);
   assert.equal(p.mode, 'video');
+  assert.equal(p.contentHint, 'detail');
   assert.equal(p.width, 1920);
   assert.equal(p.height, 1080);
-  assert.equal(p.fps, 12);
+  assert.equal(p.fps, 15);
   const est = estimateHourlySize(DEFAULT_SETTINGS);
   assert.match(est, /около \d+ МБ\/ч/);
 });
@@ -145,5 +147,14 @@ test('host.cmd отвечает на ping валидным Native Messaging JSON
   assert.equal(payload.alive, true);
   assert.equal(payload.version, EXTENSION_VERSION);
 });
+
+await (async () => {
+  const chunks = [];
+  const tinyBlob = new Blob([new Uint8Array(128)]);
+  const res = await remuxFmp4ToFastStart(tinyBlob, async (c) => chunks.push(c));
+  assert.equal(res.remuxed, false);
+  passed++;
+  console.log('  OK: mp4-faststart безопасно пропускает не-fMP4 файлы');
+})();
 
 console.log(`\nВсе тесты пройдены (${passed}/${passed}).`);

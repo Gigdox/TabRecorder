@@ -16,6 +16,7 @@
     remindAgainAfterSec: 60,
     dismissedForSession: false,
     wasInMeeting: false,
+    initialMeetingPath: '',
     meetingEndedSent: false,
     platform: 'generic',
     participants: new Set(),
@@ -48,26 +49,50 @@
     return 'generic';
   }
 
+  const ENDED_SCREEN_HINTS = [
+    'вы покинули конференцию',
+    'вы вышли из встречи',
+    'вы покинули встречу',
+    'встреча завершена',
+    'конференция завершена',
+    'звонок завершён',
+    'звонок завершен',
+    'оцените качество звонка',
+    'you have left the meeting',
+    'this meeting has been ended',
+    'thank you for using',
+    'you have been disconnected'
+  ];
+
+  const SCREEN_SHARE_STOP_WORDS = [
+    'трансляц',
+    'демонстрац',
+    'показ',
+    'экран',
+    'презентац',
+    'screen',
+    'share',
+    'sharing',
+    'present',
+    'fullscreen',
+    'full screen',
+    'tile',
+    'feedback',
+    'чат',
+    'chat'
+  ];
+
+  function hasEndedScreenText() {
+    const bodyText = (document.body?.innerText || '').slice(0, 2500).toLowerCase();
+    return ENDED_SCREEN_HINTS.some((hint) => bodyText.includes(hint));
+  }
+
   /**
-   * Проверяет, находится ли пользователь сейчас внутри активного звонка.
+   * Проверяет, находится ли пользователь внутри комнаты звонка (для показа напоминания при входе).
+   * Не зависит от того, включены ли камеры или демонстрация экрана.
    */
   function isInActiveMeeting(platform) {
-    const bodyText = (document.body?.innerText || '').slice(0, 2000).toLowerCase();
-    const endedHints = [
-      'вы покинули конференцию',
-      'вы вышли из встречи',
-      'встреча завершена',
-      'конференция завершена',
-      'звонок завершён',
-      'звонок завершен',
-      'you have left the meeting',
-      'this meeting has been ended',
-      'thank you for using',
-      'you have been disconnected'
-    ];
-    if (endedHints.some((hint) => bodyText.includes(hint))) {
-      return false;
-    }
+    if (hasEndedScreenText()) return false;
 
     if (platform === 'jitsi') {
       return Boolean(
@@ -84,20 +109,45 @@
         document.querySelector('[data-testid="hangup-button"], button[aria-label*="Завершить звонок"], button[aria-label*="Покинуть"]')
       );
     }
-    // Общая проверка: кнопка завершения звонка или активное видео
-    const hasHangup = Boolean(
+    if (platform === 'dion' || platform === 'kontur') {
+      // На DION и Контур.Толк достаточно находиться внутри пути комнаты (даже без камер и презентации)
+      return location.pathname.length > 1;
+    }
+
+    const hasCallControls = Boolean(
       document.querySelector(
-        'button[aria-label*="Покинуть"], button[aria-label*="Завершить"], button[aria-label*="Leave"], button[aria-label*="Hang up"], button[title*="Завершить"], button[title*="Leave"]'
+        'button[aria-label*="Покинуть"], button[aria-label*="Завершить"], button[aria-label*="Leave"], button[aria-label*="Hang up"], button[aria-label*="Микрофон"], button[aria-label*="Microphone"], button[aria-label*="Mute"]'
       )
     );
-    const hasLiveVideo = Array.from(document.querySelectorAll('video')).some(
-      (v) => v.readyState >= 2 && v.videoWidth > 0
-    );
-    return hasHangup || hasLiveVideo;
+    const hasMedia = document.querySelectorAll('video, audio').length > 0;
+    return hasCallControls || (location.pathname.length > 1 && hasMedia);
   }
 
   /**
-   * Слушает клик по кнопке выхода из звонка для мгновенного авто-стопа.
+   * Строгая проверка того, что встреча ТОЧНО закончилась (для авто-стопа записи).
+   * Выключение презентации или камер НИКОГДА не считается концом встречи!
+   */
+  function isMeetingDefinitelyEnded(platform) {
+    if (hasEndedScreenText()) return true;
+
+    // Если пользователь вышел из адреса комнаты обратно на главную страницу сервиса
+    if (state.initialMeetingPath && state.initialMeetingPath.length > 1 && location.pathname === '/') {
+      return true;
+    }
+
+    // В Jitsi и Zoom полное исчезновение контейнера клиента означает выход из комнаты
+    if (platform === 'jitsi') {
+      return !document.querySelector('#new-toolbox, .toolbox-content, #largeVideoContainer, .filmstrip');
+    }
+    if (platform === 'zoom') {
+      return !document.querySelector('.meeting-client, #wc-container-left');
+    }
+
+    return false;
+  }
+
+  /**
+   * Слушает клик именно по кнопке выхода из звонка (игнорируя «Остановить трансляцию/демонстрацию»).
    */
   function attachHangupDetector() {
     document.addEventListener(
@@ -117,21 +167,29 @@
           .join(' ')
           .toLowerCase();
 
+        // Никогда не останавливаем запись при нажатии «Остановить трансляцию / демонстрацию экрана»!
+        if (SCREEN_SHARE_STOP_WORDS.some((word) => label.includes(word))) {
+          return;
+        }
+
         const isHangup =
           label.includes('hangup') ||
+          label.includes('end-call') ||
+          label.includes('end_call') ||
           label.includes('leave the call') ||
           label.includes('leave the meeting') ||
           label.includes('leave meeting') ||
           label.includes('end meeting') ||
-          label.includes('покинуть') ||
+          label.includes('покинуть встречу') ||
+          label.includes('покинуть конференцию') ||
+          label.includes('покинуть звонок') ||
           label.includes('завершить звонок') ||
           label.includes('завершить встречу') ||
           label.includes('выйти из встречи') ||
-          (state.platform !== 'generic' && /\b(выйти|leave)\b/.test(label) && !label.includes('feedback'));
+          label.includes('выйти из звонка');
 
         if (isHangup && !state.meetingEndedSent) {
           state.meetingEndedSent = true;
-          // Небольшая пауза 1.2 сек, чтобы дописать последнюю фразу «пока»
           setTimeout(() => {
             chrome.runtime.sendMessage({ type: 'MEETING_ENDED', reason: 'hangup_click' }).catch(() => {});
           }, 1200);
@@ -364,32 +422,37 @@
   function startWatcherLoop() {
     if (state.pollTimer) return;
     state.platform = detectPlatform();
-    let missingChecks = 0;
+    let endedChecks = 0;
 
     state.pollTimer = setInterval(() => {
       state.platform = detectPlatform();
       const inMeeting = isInActiveMeeting(state.platform);
 
-      if (inMeeting) {
-        missingChecks = 0;
-        if (!state.wasInMeeting) {
-          state.wasInMeeting = true;
-          state.meetingEndedSent = false;
-          chrome.runtime.sendMessage({ type: 'MEETING_DETECTED', platform: state.platform }).catch(() => {});
-          if (!state.isRecording) showMeetingBanner();
-        }
+      if (inMeeting && !state.wasInMeeting) {
+        state.wasInMeeting = true;
+        state.initialMeetingPath = location.pathname;
+        state.meetingEndedSent = false;
+        endedChecks = 0;
+        chrome.runtime.sendMessage({ type: 'MEETING_DETECTED', platform: state.platform }).catch(() => {});
+        if (!state.isRecording) showMeetingBanner();
+      }
+
+      if (state.isRecording) {
         pollJitsiData();
-      } else if (state.wasInMeeting) {
-        missingChecks++;
-        // Две подряд проверки (4 сек), что встреча реально закрыта
-        if (missingChecks >= 2) {
-          state.wasInMeeting = false;
-          removeMeetingBanner();
-          if (state.isRecording && !state.meetingEndedSent) {
+        // Во время записи проверяем ТОЛЬКО стопроцентные признаки завершения встречи
+        if (isMeetingDefinitelyEnded(state.platform)) {
+          endedChecks++;
+          if (endedChecks >= 2 && !state.meetingEndedSent) {
+            state.wasInMeeting = false;
             state.meetingEndedSent = true;
             chrome.runtime.sendMessage({ type: 'MEETING_ENDED', reason: 'meeting_ui_closed' }).catch(() => {});
           }
+        } else {
+          endedChecks = 0;
         }
+      } else if (!inMeeting && state.wasInMeeting) {
+        state.wasInMeeting = false;
+        removeMeetingBanner();
       }
     }, 2000);
   }
@@ -419,6 +482,7 @@
     if (message.type === 'CONTENT_RECORDING_STARTED') {
       state.isRecording = true;
       state.recordingStartMs = Date.now();
+      state.initialMeetingPath = location.pathname;
       state.meetingEndedSent = false;
       state.highlightClicks = Boolean(message.highlightClicks);
       state.jitsiTrackerEnabled = Boolean(message.jitsiTrackerEnabled);

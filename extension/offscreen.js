@@ -4,6 +4,7 @@
  * прямо на диск в OPFS (минимум RAM и защита от краша) и снимает скриншоты слайдов.
  */
 import { buildSafeFilename, formatDuration, resolveCaptureProfile } from './shared/config.js';
+import { remuxFmp4ToFastStart } from './shared/mp4-faststart.js';
 
 const OPFS_META_FILE = 'active-recording-meta.json';
 
@@ -70,8 +71,11 @@ function pickMimeAndExtension(profile, preferredContainer) {
   }
 
   const mp4Candidates = [
-    { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
+    // High Profile Level 4.2 (CABAC + 8x8) даёт максимальную резкость мелкого текста на слайдах
+    { mime: 'video/mp4;codecs=avc1.64002A,mp4a.40.2', ext: 'mp4' },
+    { mime: 'video/mp4;codecs=avc1.4D402A,mp4a.40.2', ext: 'mp4' },
     { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
+    { mime: 'video/mp4;codecs=avc1.64002A,opus', ext: 'mp4' },
     { mime: 'video/mp4;codecs=avc1,opus', ext: 'mp4' },
     { mime: 'video/mp4', ext: 'mp4' }
   ];
@@ -120,6 +124,8 @@ async function startRecording(payload) {
           mandatory: {
             chromeMediaSource: mediaSource,
             chromeMediaSourceId: streamId,
+            minWidth: Math.min(1280, profile.width),
+            minHeight: Math.min(720, profile.height),
             maxWidth: profile.width,
             maxHeight: profile.height,
             maxFrameRate: captureFps
@@ -169,9 +175,17 @@ async function startRecording(payload) {
     }
   }
 
-  // Собираем аудиограф: в наушники идёт исходный звук вкладки (100%), а ползунок меняет только уровень записи
+  // Собираем аудиограф: в наушники идёт исходный звук вкладки (100%), а на запись - через мягкий лимитер без перегруза 0 dB
   const audioCtx = new AudioContext();
   const dest = audioCtx.createMediaStreamDestination();
+  const limiter = audioCtx.createDynamicsCompressor();
+  limiter.threshold.value = -5;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 10;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.15;
+  limiter.connect(dest);
+
   const tabAnalyser = audioCtx.createAnalyser();
   tabAnalyser.fftSize = 512;
   const micAnalyser = audioCtx.createAnalyser();
@@ -187,7 +201,7 @@ async function startRecording(payload) {
     const merger = audioCtx.createChannelMerger(2);
     const micSrc = audioCtx.createMediaStreamSource(micStream);
     micGain = audioCtx.createGain();
-    micGain.gain.value = Number(settings.micVolume ?? 1.15);
+    micGain.gain.value = Number(settings.micVolume ?? 1.4);
     micSrc.connect(micGain);
     micGain.connect(micAnalyser);
     micGain.connect(merger, 0, 0);
@@ -197,11 +211,11 @@ async function startRecording(payload) {
       tabSrc.connect(audioCtx.destination);
     }
     tabGain = audioCtx.createGain();
-    tabGain.gain.value = Number(settings.tabVolume ?? 1.0);
+    tabGain.gain.value = Number(settings.tabVolume ?? 0.9);
     tabSrc.connect(tabGain);
     tabGain.connect(tabAnalyser);
     tabGain.connect(merger, 0, 1);
-    merger.connect(dest);
+    merger.connect(limiter);
   } else {
     if (hasTabAudio) {
       const tabSrc = audioCtx.createMediaStreamSource(tabStream);
@@ -209,25 +223,28 @@ async function startRecording(payload) {
         tabSrc.connect(audioCtx.destination);
       }
       tabGain = audioCtx.createGain();
-      tabGain.gain.value = Number(settings.tabVolume ?? 1.0);
+      tabGain.gain.value = Number(settings.tabVolume ?? 0.9);
       tabSrc.connect(tabGain);
       tabGain.connect(tabAnalyser);
-      tabGain.connect(dest);
+      tabGain.connect(limiter);
     }
     if (hasMicAudio) {
       const micSrc = audioCtx.createMediaStreamSource(micStream);
       micGain = audioCtx.createGain();
-      micGain.gain.value = Number(settings.micVolume ?? 1.15);
+      micGain.gain.value = Number(settings.micVolume ?? 1.4);
       micSrc.connect(micGain);
       micGain.connect(micAnalyser);
-      micGain.connect(dest);
+      micGain.connect(limiter);
     }
   }
 
-  // Формируем итоговый поток для MediaRecorder
+  // Переключаем видеокодировщик Chrome в режим чёткости мелкого текста ('detail') для слайдов и таблиц
   const recordTracks = [];
   if (profile.mode !== 'audio_slides') {
     for (const vTrack of tabStream.getVideoTracks()) {
+      if (profile.contentHint && 'contentHint' in vTrack) {
+        try { vTrack.contentHint = profile.contentHint; } catch {}
+      }
       recordTracks.push(vTrack);
     }
   }
@@ -272,12 +289,20 @@ async function startRecording(payload) {
   if (mime) recorderOptions.mimeType = mime;
   if (profile.mode !== 'audio_slides' && profile.videoBitsPerSecond > 0) {
     recorderOptions.videoBitsPerSecond = profile.videoBitsPerSecond;
+    // Опорный кадр каждые 2 секунды для мгновенной и точной перемотки в любом плеере
+    recorderOptions.videoKeyFrameIntervalDuration = 2000;
   }
   if (profile.audioBitsPerSecond > 0) {
     recorderOptions.audioBitsPerSecond = profile.audioBitsPerSecond;
   }
 
-  const recorder = new MediaRecorder(combinedStream, recorderOptions);
+  let recorder;
+  try {
+    recorder = new MediaRecorder(combinedStream, recorderOptions);
+  } catch {
+    delete recorderOptions.videoKeyFrameIntervalDuration;
+    recorder = new MediaRecorder(combinedStream, recorderOptions);
+  }
 
   // ImageCapture не декодирует видео вхолостую (0% лишнего CPU/GPU), кадр берётся только по требованию
   const primaryVideoTrack = tabStream.getVideoTracks()[0] || null;
@@ -572,14 +597,20 @@ async function stopRecording(reason) {
   }
   await session.audioCtx.close().catch(() => {});
 
-  const file = await session.opfsHandle.getFile();
-  const blobUrl = URL.createObjectURL(file);
+  const finalized = await finalizeSeekableMp4IfNeeded(
+    session.opfsRoot,
+    session.opfsHandle,
+    session.opfsFileName,
+    session.ext
+  );
+
+  const blobUrl = URL.createObjectURL(finalized.file);
   const result = {
     reason,
     blobUrl,
-    opfsFile: session.opfsFileName,
+    opfsFile: finalized.opfsFileName,
     filename: session.filename,
-    byteSize: file.size,
+    byteSize: finalized.file.size,
     durationSec,
     mime: session.mime,
     slidesCount: session.slides.length
@@ -587,6 +618,35 @@ async function stopRecording(reason) {
 
   activeSession = null;
   return result;
+}
+
+/**
+ * Превращает фрагментированный fMP4 от MediaRecorder в классический FastStart MP4 с таблицами перемотки.
+ */
+async function finalizeSeekableMp4IfNeeded(opfsRoot, rawHandle, rawFileName, ext) {
+  const rawFile = await rawHandle.getFile();
+  if (ext !== 'mp4' || rawFile.size < 1024) {
+    return { file: rawFile, opfsFileName: rawFileName };
+  }
+
+  const seekFileName = `seek_${Date.now()}.mp4`;
+  try {
+    const seekHandle = await opfsRoot.getFileHandle(seekFileName, { create: true });
+    const seekWritable = await seekHandle.createWritable();
+    const res = await remuxFmp4ToFastStart(rawFile, (chunk) => seekWritable.write(chunk));
+    await seekWritable.close();
+
+    if (res.remuxed && res.totalBytes > 0) {
+      await opfsRoot.removeEntry(rawFileName).catch(() => {});
+      const finalFile = await seekHandle.getFile();
+      return { file: finalFile, opfsFileName: seekFileName };
+    }
+    await opfsRoot.removeEntry(seekFileName).catch(() => {});
+  } catch (err) {
+    console.warn('Не удалось перепаковать MP4 для быстрой перемотки, сохраняем исходный поток:', err);
+    await opfsRoot.removeEntry(seekFileName).catch(() => {});
+  }
+  return { file: rawFile, opfsFileName: rawFileName };
 }
 
 /**
@@ -639,14 +699,15 @@ async function recoverUnfinishedRecording() {
   if (!info.hasRecovery) throw new Error('Нет незавершённой записи для восстановления.');
   const root = await navigator.storage.getDirectory();
   const handle = await root.getFileHandle(info.opfsFile);
-  const file = await handle.getFile();
-  const blobUrl = URL.createObjectURL(file);
+  const ext = String(info.filename || '').endsWith('.mp4') ? 'mp4' : 'webm';
+  const finalized = await finalizeSeekableMp4IfNeeded(root, handle, info.opfsFile, ext);
+  const blobUrl = URL.createObjectURL(finalized.file);
   return {
     blobUrl,
-    opfsFile: info.opfsFile,
+    opfsFile: finalized.opfsFileName,
     filename: info.filename,
     saveSubfolder: info.saveSubfolder,
-    byteSize: file.size
+    byteSize: finalized.file.size
   };
 }
 

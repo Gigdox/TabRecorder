@@ -2,7 +2,7 @@
  * Общие пресеты, настройки по умолчанию и утилиты расширения «Запись вкладок».
  */
 
-export const EXTENSION_VERSION = '1.0.2';
+export const EXTENSION_VERSION = '1.0.3';
 export const NATIVE_HOST_NAME = 'ru.aleksey.tabrecorder';
 export const STORAGE_KEY_SETTINGS = 'tabRecorderSettings';
 export const STORAGE_KEY_UPDATE_STATE = 'tabRecorderUpdateState';
@@ -14,38 +14,41 @@ export const QUALITY_PRESETS = {
   meeting_slides: {
     id: 'meeting_slides',
     name: 'Созвон и слайды',
-    description: 'Чёткий текст 1080p, минимум веса и нагрузки (в 4-5 раз легче Win+G)',
+    description: 'Резкий мелкий текст 1080p, минимум веса и нагрузки (в 7-12 раз легче Win+G)',
     mode: 'video',
+    contentHint: 'detail',
     width: 1920,
     height: 1080,
-    fps: 12,
-    videoBitsPerSecond: 850_000,
-    audioBitsPerSecond: 64_000,
-    estMbPerHour: '180-280 МБ/ч'
+    fps: 15,
+    videoBitsPerSecond: 2_500_000,
+    audioBitsPerSecond: 96_000,
+    estMbPerHour: '90-180 МБ/ч'
   },
   smooth_video: {
     id: 'smooth_video',
     name: 'Плавное видео (как Win+G)',
-    description: '1080p 25 к/с для динамики и демонстраций, но в 2 раза легче Win+G',
+    description: '1080p 30 к/с для динамики и видеороликов, но в 2-3 раза легче Win+G',
     mode: 'video',
+    contentHint: 'motion',
     width: 1920,
     height: 1080,
-    fps: 25,
-    videoBitsPerSecond: 1_800_000,
-    audioBitsPerSecond: 96_000,
-    estMbPerHour: '450-650 МБ/ч'
+    fps: 30,
+    videoBitsPerSecond: 4_200_000,
+    audioBitsPerSecond: 128_000,
+    estMbPerHour: '350-550 МБ/ч'
   },
   economy: {
     id: 'economy',
     name: 'Эконом (длинные звонки)',
-    description: '720p 8 к/с для многочасовых встреч и экономии батареи',
+    description: '720p 10 к/с с приоритетом чёткости букв для многочасовых встреч',
     mode: 'video',
+    contentHint: 'detail',
     width: 1280,
     height: 720,
-    fps: 8,
-    videoBitsPerSecond: 420_000,
-    audioBitsPerSecond: 48_000,
-    estMbPerHour: '90-140 МБ/ч'
+    fps: 10,
+    videoBitsPerSecond: 1_100_000,
+    audioBitsPerSecond: 64_000,
+    estMbPerHour: '60-110 МБ/ч'
   },
   audio_slides: {
     id: 'audio_slides',
@@ -100,8 +103,8 @@ export const DEFAULT_SETTINGS = {
   recordTabAudio: true,
   recordMic: true,
   micDeviceId: 'default',
-  tabVolume: 1.0,
-  micVolume: 1.15,
+  tabVolume: 0.9,
+  micVolume: 1.4,
   splitStereoChannels: false, // Левый = микрофон, правый = собеседники (для WhisperX)
   echoCancellation: true,
   noiseSuppression: true,
@@ -143,15 +146,17 @@ export function resolveCaptureProfile(settings) {
   if (merged.preset === 'custom') {
     return {
       mode: 'video',
+      contentHint: 'detail',
       width: clampInt(merged.customWidth, 640, 3840, 1920),
       height: clampInt(merged.customHeight, 360, 2160, 1080),
-      fps: clampInt(merged.customFps, 1, 60, 12),
-      videoBitsPerSecond: clampInt(merged.customVideoKbps, 150, 8000, 900) * 1000,
-      audioBitsPerSecond: clampInt(merged.customAudioKbps, 24, 256, 64) * 1000
+      fps: clampInt(merged.customFps, 1, 60, 15),
+      videoBitsPerSecond: clampInt(merged.customVideoKbps, 150, 10000, 2500) * 1000,
+      audioBitsPerSecond: clampInt(merged.customAudioKbps, 24, 256, 96) * 1000
     };
   }
   return {
     mode: preset.mode,
+    contentHint: preset.contentHint || 'detail',
     width: preset.width,
     height: preset.height,
     fps: preset.fps,
@@ -171,8 +176,9 @@ export function estimateHourlySize(settings) {
     const mb = Math.round(((profile.audioBitsPerSecond / 8) * 3600) / (1024 * 1024)) + 8;
     return `около ${mb} МБ/ч`;
   }
-  // На созвонах переменный битрейт в среднем использует ~55-75% от пикового лимита
-  const totalBps = profile.videoBitsPerSecond * 0.65 + profile.audioBitsPerSecond;
+  // На статичных слайдах с переменным FPS реальный расход составляет ~25-40% от потолка битрейта
+  const ratio = profile.contentHint === 'motion' ? 0.55 : 0.32;
+  const totalBps = profile.videoBitsPerSecond * ratio + profile.audioBitsPerSecond;
   const mb = Math.round(((totalBps / 8) * 3600) / (1024 * 1024));
   return `около ${mb} МБ/ч`;
 }
