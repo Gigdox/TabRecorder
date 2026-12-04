@@ -5,7 +5,7 @@ title TabRecorder Setup
 
 set "RELEASE_ZIP=https://github.com/Gigdox/TabRecorder/releases/latest/download/TabRecorder-release.zip"
 set "FALLBACK_ZIP=https://codeload.github.com/Gigdox/TabRecorder/zip/refs/heads/main"
-set "TARGET_DIR=%LOCALAPPDATA%\TabRecorder"
+set "TARGET_DIR=%USERPROFILE%\TabRecorder"
 
 if exist "%~dp0updater\install.ps1" (
     set "TARGET_DIR=%~dp0"
