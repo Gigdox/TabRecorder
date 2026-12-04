@@ -65,14 +65,15 @@ function Run-Git([string[]]$gitArgs, [int]$timeoutMs = 45000) {
     }
 }
 
-function Update-ViaZip([string]$repoUrl, [string]$branch) {
+function Update-ViaReleaseZip([string]$repoUrl, [string]$branch) {
     if ($repoUrl -notmatch 'github\.com[:/]([^/]+)/([^/.]+)') {
         return @{ ok = $false; updated = $false; message = "Укажите корректный адрес репозитория GitHub." }
     }
     $owner = $Matches[1]
     $repo = $Matches[2]
     $oldVer = Get-ManifestVersion $manifestPath
-    $zipUrl = "https://codeload.github.com/$owner/$repo/zip/refs/heads/$branch"
+    $releaseZipUrl = "https://github.com/$owner/$repo/releases/latest/download/TabRecorder-release.zip"
+    $branchZipUrl = "https://codeload.github.com/$owner/$repo/zip/refs/heads/$branch"
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("tr-zip-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     try {
@@ -81,26 +82,42 @@ function Update-ViaZip([string]$repoUrl, [string]$branch) {
             $cfg = Get-Content -LiteralPath $localConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($cfg.githubToken) { $headers["Authorization"] = "Bearer $($cfg.githubToken)" }
         }
-        $zipFile = Join-Path $tmp "repo.zip"
-        Invoke-WebRequest -Uri $zipUrl -Headers $headers -OutFile $zipFile -TimeoutSec 40 -UseBasicParsing
+        $zipFile = Join-Path $tmp "release.zip"
+        $fromRelease = $true
+        try {
+            Invoke-WebRequest -Uri $releaseZipUrl -Headers $headers -OutFile $zipFile -TimeoutSec 40 -UseBasicParsing
+        } catch {
+            $fromRelease = $false
+            Invoke-WebRequest -Uri $branchZipUrl -Headers $headers -OutFile $zipFile -TimeoutSec 40 -UseBasicParsing
+        }
         $extractDir = Join-Path $tmp "src"
         Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force
-        $topDir = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
-        if (-not $topDir) { return @{ ok = $false; updated = $false; message = "Архив с GitHub пуст." } }
-        $newManifest = Join-Path $topDir.FullName "extension\manifest.json"
+
+        # В релизном архиве extension/ лежит прямо в корне, в архиве ветки - внутри подпапки repo-main/
+        $srcRoot = $extractDir
+        if (-not (Test-Path -LiteralPath (Join-Path $srcRoot "extension\manifest.json"))) {
+            $topDir = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+            if ($topDir) { $srcRoot = $topDir.FullName }
+        }
+
+        $newManifest = Join-Path $srcRoot "extension\manifest.json"
         $newVer = Get-ManifestVersion $newManifest
-        if (-not $newVer) { return @{ ok = $false; updated = $false; message = "В репозитории не найдена папка extension." } }
+        if (-not $newVer) { return @{ ok = $false; updated = $false; message = "В пакете обновления не найдена папка extension." } }
         if ($newVer -eq $oldVer) {
             return @{ ok = $true; updated = $false; oldVersion = $oldVer; newVersion = $newVer; message = "Установлена актуальная версия ($oldVer)." }
         }
-        Copy-Item -Path (Join-Path $topDir.FullName "extension\*") -Destination (Join-Path $projectRoot "extension") -Recurse -Force
-        $newHostPs1 = Join-Path $topDir.FullName "updater\host.ps1"
-        if (Test-Path -LiteralPath $newHostPs1) {
-            Copy-Item -LiteralPath $newHostPs1 -Destination (Join-Path $projectRoot "updater\host.ps1") -Force
+
+        Copy-Item -Path (Join-Path $srcRoot "extension\*") -Destination (Join-Path $projectRoot "extension") -Recurse -Force
+        foreach ($updFile in @("host.ps1", "auto-pull.ps1", "install.ps1")) {
+            $candidate = Join-Path $srcRoot "updater\$updFile"
+            if (Test-Path -LiteralPath $candidate) {
+                Copy-Item -LiteralPath $candidate -Destination (Join-Path $projectRoot "updater\$updFile") -Force
+            }
         }
-        return @{ ok = $true; updated = $true; oldVersion = $oldVer; newVersion = $newVer; message = "Обновлено до версии $newVer." }
+        $srcLabel = if ($fromRelease) { "релиза" } else { "GitHub" }
+        return @{ ok = $true; updated = $true; oldVersion = $oldVer; newVersion = $newVer; message = "Обновлено из $srcLabel до версии $newVer." }
     } catch {
-        return @{ ok = $false; updated = $false; message = "Не удалось скачать обновление с GitHub: $($_.Exception.Message)" }
+        return @{ ok = $false; updated = $false; message = "Не удалось скачать обновление: $($_.Exception.Message)" }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -189,7 +206,7 @@ try {
         }
 
         if ($repoUrl) {
-            Send-Reply (Update-ViaZip -repoUrl $repoUrl -branch $branch)
+            Send-Reply (Update-ViaReleaseZip -repoUrl $repoUrl -branch $branch)
             exit 0
         }
 

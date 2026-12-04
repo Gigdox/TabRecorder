@@ -2,8 +2,8 @@
  * Общие пресеты, настройки по умолчанию и утилиты расширения «Запись вкладок».
  */
 
-export const EXTENSION_VERSION = '1.0.4';
-export const NATIVE_HOST_NAME = 'ru.aleksey.tabrecorder';
+export const EXTENSION_VERSION = '1.1.0';
+export const NATIVE_HOST_NAME = 'org.tabrecorder.updater';
 export const STORAGE_KEY_SETTINGS = 'tabRecorderSettings';
 export const STORAGE_KEY_UPDATE_STATE = 'tabRecorderUpdateState';
 export const STORAGE_KEY_SEEN_VERSION = 'tabRecorderSeenVersion';
@@ -131,9 +131,10 @@ export const DEFAULT_SETTINGS = {
   highlightClicks: false, // Подсветка кликов мыши при записи
   showRecordingPill: true, // Компактный индикатор записи (необязательный)
 
-  // Автообновление с GitHub
+  // Автообновление через стабильные GitHub Releases
   githubRepoUrl: 'https://github.com/Gigdox/TabRecorder.git',
   githubBranch: 'main',
+  updateChannel: 'release', // 'release' (стабильные релизы для всех) | 'main' (ветка разработки)
   autoUpdateEnabled: true,
   autoUpdateIntervalHours: 1,
   settingsSchemaVersion: SETTINGS_SCHEMA_VERSION

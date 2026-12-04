@@ -1,4 +1,4 @@
-﻿# Полная установка и настройка «Запись вкладок» без прав администратора.
+﻿# Установка и настройка «Запись вкладок» (TabRecorder) без прав администратора.
 param(
     [switch]$AutoUpdate,
     [switch]$OpenBrowser,
@@ -11,7 +11,8 @@ $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $extDir = Join-Path $projectRoot "extension"
 $hostCmd = Join-Path $PSScriptRoot "host.cmd"
-$hostManifest = Join-Path $PSScriptRoot "ru.aleksey.tabrecorder.json"
+$hostName = "org.tabrecorder.updater"
+$hostManifest = Join-Path $PSScriptRoot "$hostName.json"
 $idFile = Join-Path $PSScriptRoot "extension-id.txt"
 
 if (-not (Test-Path -LiteralPath $idFile)) {
@@ -19,7 +20,7 @@ if (-not (Test-Path -LiteralPath $idFile)) {
 }
 $extId = (Get-Content -LiteralPath $idFile -Raw -Encoding UTF8).Trim()
 
-# 1. При запуске с -AutoUpdate подтягиваем свежую версию с GitHub (сбой сети не ломает локальную установку)
+# 1. При запуске с -AutoUpdate подтягиваем свежую версию (в режиме разработчика через git)
 if ($AutoUpdate -and (Test-Path -LiteralPath (Join-Path $projectRoot ".git"))) {
     $gitExe = (Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Path
     if ($gitExe) {
@@ -49,10 +50,10 @@ if ($AutoUpdate -and (Test-Path -LiteralPath (Join-Path $projectRoot ".git"))) {
 }
 
 # 2. Создаём манифест Native Messaging Host и регистрируем в HKCU (права админа не нужны)
-Write-Host "[2/3] Подключаем автообновлятор с GitHub..." -ForegroundColor Cyan
+Write-Host "[2/3] Подключаем автообновление..." -ForegroundColor Cyan
 $manifestObj = [ordered]@{
-    name = "ru.aleksey.tabrecorder"
-    description = "Автообновление расширения Запись вкладок с GitHub"
+    name = $hostName
+    description = "Автообновление расширения Запись вкладок"
     path = $hostCmd
     type = "stdio"
     allowed_origins = @("chrome-extension://$extId/")
@@ -60,17 +61,23 @@ $manifestObj = [ordered]@{
 $json = $manifestObj | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText($hostManifest, $json, (New-Object Text.UTF8Encoding($false)))
 
-$regPaths = @(
-    "HKCU:\Software\Google\Chrome\NativeMessagingHosts\ru.aleksey.tabrecorder",
-    "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\ru.aleksey.tabrecorder",
-    "HKCU:\Software\Yandex\YandexBrowser\NativeMessagingHosts\ru.aleksey.tabrecorder"
+$browsers = @(
+    "HKCU:\Software\Google\Chrome\NativeMessagingHosts",
+    "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts",
+    "HKCU:\Software\Yandex\YandexBrowser\NativeMessagingHosts"
 )
-foreach ($rp in $regPaths) {
+foreach ($baseKey in $browsers) {
+    $rp = Join-Path $baseKey $hostName
     New-Item -Path $rp -Force | Out-Null
     Set-ItemProperty -Path $rp -Name "(Default)" -Value $hostManifest
+    # Аккуратно убираем старый ключ, если ранее стояла ранняя версия
+    $legacyKey = Join-Path $baseKey "ru.aleksey.tabrecorder"
+    if (Test-Path -LiteralPath $legacyKey) {
+        Remove-Item -LiteralPath $legacyKey -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
-# 2б. Регистрируем тихую фоновую задачу обновления при входе в систему и каждый час (без прав администратора)
+# 2б. Регистрируем тихую фоновую задачу обновления каждый час (без прав администратора)
 $autoPullPs1 = Join-Path $PSScriptRoot "auto-pull.ps1"
 if (Test-Path -LiteralPath $autoPullPs1) {
     $prevEap = $ErrorActionPreference
@@ -108,13 +115,16 @@ try {
 } catch {}
 
 Write-Host ""
-Write-Host "Готово! Версия $ver подготовлена, автообновление с GitHub подключено." -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor DarkGray
+Write-Host " Готово! «Запись вкладок» v$ver установлена." -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor DarkGray
 Write-Host ""
-Write-Host "Chrome не разрешает скриптам тихо добавлять расширения без клика человека." -ForegroundColor Gray
-Write-Host "Остался ровно один шаг (путь уже скопирован в ваш буфер обмена):" -ForegroundColor Cyan
-Write-Host "  1. В открывшемся окне Chrome включите справа вверху 'Режим разработчика'."
-Write-Host "  2. Нажмите 'Загрузить распакованное расширение', затем Ctrl+V и Enter:"
-Write-Host "     $extDir" -ForegroundColor Yellow
-Write-Host "  3. Закрепите значок 'Запись вкладок' на панели браузера."
+Write-Host "Путь к расширению уже скопирован в буфер обмена:" -ForegroundColor Cyan
+Write-Host "  $extDir" -ForegroundColor Yellow
 Write-Host ""
-Write-Host "После этого расширение будет обновляться с GitHub само." -ForegroundColor Green
+Write-Host "Осталось сделать 3 клика в открывшемся окне Chrome (один раз):" -ForegroundColor White
+Write-Host "  1. Справа вверху включите 'Режим разработчика'."
+Write-Host "  2. Нажмите 'Загрузить распакованное расширение', затем Ctrl+V и Enter."
+Write-Host "  3. Нажмите на значок пазла вверху справа и закрепите 'Запись вкладок'."
+Write-Host ""
+Write-Host "Все следующие обновления будут приходить автоматически." -ForegroundColor Green

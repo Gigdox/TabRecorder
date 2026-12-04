@@ -3,9 +3,9 @@ chcp 65001 >nul
 setlocal
 title TabRecorder Setup
 
-set "REPO_URL=https://github.com/Gigdox/TabRecorder.git"
-set "ZIP_URL=https://codeload.github.com/Gigdox/TabRecorder/zip/refs/heads/main"
-set "TARGET_DIR=C:\Project\TabRecorder"
+set "RELEASE_ZIP=https://github.com/Gigdox/TabRecorder/releases/latest/download/TabRecorder-release.zip"
+set "FALLBACK_ZIP=https://codeload.github.com/Gigdox/TabRecorder/zip/refs/heads/main"
+set "TARGET_DIR=%LOCALAPPDATA%\TabRecorder"
 
 if exist "%~dp0updater\install.ps1" (
     set "TARGET_DIR=%~dp0"
@@ -13,28 +13,13 @@ if exist "%~dp0updater\install.ps1" (
 )
 
 echo.
-echo [1/3] Downloading TabRecorder to %TARGET_DIR%...
-if not exist "C:\Project" mkdir "C:\Project"
-
-if exist "%TARGET_DIR%\.git" (
-    git -C "%TARGET_DIR%" fetch origin main
-    git -C "%TARGET_DIR%" reset --hard origin/main
-    goto :run_install
-)
-
-where git >nul 2>nul
-if %errorlevel%==0 if not exist "%TARGET_DIR%" (
-    git clone "%REPO_URL%" "%TARGET_DIR%"
-    if %errorlevel%==0 goto :run_install
-)
-
-echo Downloading archive from GitHub...
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; $tmp=Join-Path $env:TEMP ('tr-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Force -Path $tmp | Out-Null; $zip=Join-Path $tmp 'repo.zip'; Invoke-WebRequest -Uri '%ZIP_URL%' -OutFile $zip -UseBasicParsing; Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force; $top=Get-ChildItem -LiteralPath $tmp -Directory | Select-Object -First 1; New-Item -ItemType Directory -Force -Path '%TARGET_DIR%' | Out-Null; Copy-Item -Path (Join-Path $top.FullName '*') -Destination '%TARGET_DIR%' -Recurse -Force; Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue"
+echo [1/3] Downloading latest TabRecorder release to %TARGET_DIR%...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $tmp=Join-Path $env:TEMP ('tr-rel-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Force -Path $tmp | Out-Null; try { $zip=Join-Path $tmp 'rel.zip'; $headers=@{'User-Agent'='TabRecorder-Installer'}; try { Invoke-WebRequest -Uri '%RELEASE_ZIP%' -Headers $headers -OutFile $zip -TimeoutSec 45 -UseBasicParsing } catch { Invoke-WebRequest -Uri '%FALLBACK_ZIP%' -Headers $headers -OutFile $zip -TimeoutSec 45 -UseBasicParsing }; $ext=Join-Path $tmp 'src'; Expand-Archive -LiteralPath $zip -DestinationPath $ext -Force; $src=$ext; if (-not (Test-Path (Join-Path $src 'extension\manifest.json'))) { $top=Get-ChildItem -LiteralPath $ext -Directory | Select-Object -First 1; if ($top) { $src=$top.FullName } }; New-Item -ItemType Directory -Force -Path '%TARGET_DIR%\extension','%TARGET_DIR%\updater' | Out-Null; Copy-Item -Path (Join-Path $src 'extension\*') -Destination '%TARGET_DIR%\extension' -Recurse -Force; foreach ($f in @('extension-id.txt','host.cmd','host.ps1','auto-pull.ps1','install.ps1')) { $p=Join-Path $src ('updater\'+$f); if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination (Join-Path '%TARGET_DIR%\updater' $f) -Force } } } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }"
 
 if not exist "%TARGET_DIR%\updater\install.ps1" (
     echo.
-    echo ERROR: Failed to download TabRecorder from GitHub.
-    pause
+    echo ERROR: Failed to download TabRecorder from GitHub Releases.
+    if not defined TABRECORDER_NO_PAUSE pause
     exit /b 1
 )
 

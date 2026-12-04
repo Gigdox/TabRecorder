@@ -33,7 +33,7 @@
         <label class="field">
           <span>Формат файла</span>
           <select id="containerFormat">
-            <option value="mp4">MP4 (открывается везде и в Telegram)</option>
+            <option value="mp4">MP4 (рекомендуется - быстрая перемотка везде и в Telegram)</option>
             <option value="webm">WebM VP9 (максимальное сжатие)</option>
           </select>
         </label>
@@ -206,8 +206,8 @@
         <label class="check-row">
           <input id="jitsiTrackerEnabled" type="checkbox">
           <div>
-            <strong>Модуль Jitsi: участники, кто когда говорил и чат</strong>
-            <p>Рядом с видео сохраняет файл заметок со списком участников, таймкодами говорящих и ссылками из чата.</p>
+            <strong>Сбор участников, говорящих и чата встречи (Jitsi, DION, Телемост)</strong>
+            <p>Рядом с видео сохраняет файл заметок со списком участников, таймкодами речи и ссылками из чата.</p>
           </div>
         </label>
         <label class="check-row">
@@ -220,37 +220,40 @@
       </div>
     </section>
 
-    <!-- 5. Автообновление с GitHub -->
+    <!-- 5. Автообновление -->
     <section class="section">
       <div class="section-head">
-        <h2>Автообновление через GitHub</h2>
+        <h2>Автообновление</h2>
         <span id="updaterStatusPill" class="pill pill-muted">Проверяем...</span>
       </div>
       <p class="note">
-        На каждом ноутбуке и ПК один раз запускается <code>Установить.cmd</code> без прав администратора. После этого расширение само забирает свежие версии из указанного репозитория GitHub.
+        Расширение само проверяет новые стабильные релизы и обновляется в фоне, когда не идёт запись.
       </p>
-
-      <div class="grid-3">
-        <label class="field span-2">
-          <span>Адрес репозитория GitHub</span>
-          <input id="githubRepoUrl" type="url" placeholder="https://github.com/ваш-логин/TabRecorder.git">
-        </label>
-        <label class="field">
-          <span>Ветка</span>
-          <input id="githubBranch" type="text" placeholder="main">
-        </label>
-      </div>
 
       <div class="update-bar">
         <label class="inline-check">
           <input id="autoUpdateEnabled" type="checkbox">
-          <span>Обновлять автоматически при запуске и каждые</span>
+          <span>Проверять обновления автоматически каждые</span>
           <input id="autoUpdateIntervalHours" type="number" min="1" max="72" class="tiny-num">
           <span>ч.</span>
         </label>
         <button id="checkUpdateBtn" class="btn btn-primary" type="button">Проверить и обновить сейчас</button>
       </div>
       <div id="updateLog" class="preview-line"></div>
+
+      <details class="advanced-box">
+        <summary>Дополнительные настройки источника обновлений</summary>
+        <div class="grid-3 mt-12">
+          <label class="field span-2">
+            <span>Адрес репозитория GitHub</span>
+            <input id="githubRepoUrl" type="url" placeholder="https://github.com/Gigdox/TabRecorder.git">
+          </label>
+          <label class="field">
+            <span>Ветка</span>
+            <input id="githubBranch" type="text" placeholder="main">
+          </label>
+        </div>
+      </details>
     </section>
   </div>
 

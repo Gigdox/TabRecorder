@@ -694,7 +694,7 @@ async function checkDiskOrRemoteUpdate({ forceRemote = false } = {}) {
     }
   } catch {}
 
-  // Шаг 2: быстрая проверка удалённого manifest.json на GitHub
+  // Шаг 2: быстрая проверка последнего стабильного релиза на GitHub (или ветки main в режиме разработки)
   const now = Date.now();
   if (!forceRemote && now - lastLightUpdateCheckMs < 5 * 60_000) return;
   lastLightUpdateCheckMs = now;
@@ -707,13 +707,25 @@ async function checkDiskOrRemoteUpdate({ forceRemote = false } = {}) {
   if (!m) return;
 
   try {
-    const rawUrl = `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${branch}/extension/manifest.json?t=${now}`;
-    const res = await fetch(rawUrl, { cache: 'no-store' });
-    if (res.ok) {
-      const remoteManifest = await res.json();
-      if (remoteManifest?.version && isNewerVersion(remoteManifest.version, EXTENSION_VERSION)) {
-        await runGitHubUpdate({ silent: true, repoUrl, branch });
+    let remoteVersion = '';
+    if ((settings.updateChannel || 'release') === 'release') {
+      const apiUrl = `https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`;
+      const res = await fetch(apiUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const rel = await res.json();
+        remoteVersion = String(rel?.tag_name || '').replace(/^v/i, '');
       }
+    }
+    if (!remoteVersion) {
+      const rawUrl = `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${branch}/extension/manifest.json?t=${now}`;
+      const res = await fetch(rawUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const remoteManifest = await res.json();
+        remoteVersion = String(remoteManifest?.version || '');
+      }
+    }
+    if (remoteVersion && isNewerVersion(remoteVersion, EXTENSION_VERSION)) {
+      await runGitHubUpdate({ silent: true, repoUrl, branch });
     }
   } catch {}
 }
