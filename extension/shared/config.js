@@ -2,7 +2,7 @@
  * Общие пресеты, настройки по умолчанию и утилиты расширения «Запись вкладок».
  */
 
-export const EXTENSION_VERSION = '1.0.1';
+export const EXTENSION_VERSION = '1.0.2';
 export const NATIVE_HOST_NAME = 'ru.aleksey.tabrecorder';
 export const STORAGE_KEY_SETTINGS = 'tabRecorderSettings';
 export const STORAGE_KEY_UPDATE_STATE = 'tabRecorderUpdateState';
