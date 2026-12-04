@@ -44,7 +44,7 @@ if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force 
 Compress-Archive -Path (Join-Path $stageDir "extension"), (Join-Path $stageDir "updater") -DestinationPath $zipPath -CompressionLevel Optimal
 Remove-Item -LiteralPath $stageDir -Recurse -Force
 
-$installerOut = Join-Path $distDir "Установить-TabRecorder.cmd"
+$installerOut = Join-Path $distDir "Install-TabRecorder.cmd"
 Copy-Item -LiteralPath (Join-Path $projectRoot "Установить.cmd") -Destination $installerOut -Force
 
 $zipSizeKb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
@@ -61,7 +61,7 @@ $ghExe = "C:\Program Files\GitHub CLI\gh.exe"
 if (-not (Test-Path -LiteralPath $ghExe)) { $ghExe = (Get-Command gh).Path }
 
 $releaseNotes = if ($Notes) { $Notes } else {
-    "Стабильный релиз «Запись вкладок» $tag.`n`nДля установки скачайте один файл ``Установить-TabRecorder.cmd`` и запустите его двойным кликом (права администратора и git не требуются)."
+    "Стабильный релиз «Запись вкладок» $tag.`n`nДля установки скачайте один файл ``Install-TabRecorder.cmd`` и запустите его двойным кликом (права администратора и git не требуются)."
 }
 
 $prevEap = $ErrorActionPreference
@@ -81,4 +81,4 @@ if ($exists) {
 
 Write-Host "[4/4] Релиз $tag опубликован!" -ForegroundColor Green
 Write-Host "      Ссылка для передачи пользователям:" -ForegroundColor Cyan
-Write-Host "      https://github.com/Gigdox/TabRecorder/releases/latest/download/Установить-TabRecorder.cmd" -ForegroundColor Yellow
+Write-Host "      https://github.com/Gigdox/TabRecorder/releases/latest/download/Install-TabRecorder.cmd" -ForegroundColor Yellow
