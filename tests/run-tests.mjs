@@ -68,6 +68,15 @@ test('manifest.json валиден и версия совпадает с config.
   }
 });
 
+test('все .cmd батники сохранены строго с Windows CRLF переводами строк', () => {
+  for (const rel of ['Установить.cmd', 'updater/host.cmd']) {
+    const raw = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(raw.includes('\r\n'), `${rel} должен содержать CRLF`);
+    const loneLf = raw.replace(/\r\n/g, '').includes('\n');
+    assert.equal(loneLf, false, `${rel} содержит одиночные LF, которые ломают cmd.exe`);
+  }
+});
+
 console.log('2. Проверка логики настроек, пресетов и сопоставления сайтов');
 
 test('пресет по умолчанию даёт 1080p 12 к/с и адекватный вес', () => {
