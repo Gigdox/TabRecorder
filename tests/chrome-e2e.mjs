@@ -39,10 +39,18 @@ function launchCdp(exe, args) {
   const proc = spawn(exe, ['--remote-debugging-pipe', ...args], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']
   });
+  let lastErr = '';
+  proc.stderr.on('data', (d) => { lastErr = (lastErr + d.toString()).slice(-400); });
   const ev = new EventEmitter();
   let seq = 0;
   let buf = Buffer.alloc(0);
   const wait = new Map();
+  proc.on('exit', (code) => {
+    for (const w of wait.values()) {
+      w.fail(new Error(`Chrome завершился (код ${code}): ${lastErr.trim()}`));
+    }
+    wait.clear();
+  });
 
   proc.stdio[4].on('data', (chunk) => {
     buf = Buffer.concat([buf, chunk]);
@@ -131,14 +139,18 @@ const br = launchCdp(chromeExe, [
   '--headless=new',
   '--no-first-run',
   '--no-default-browser-check',
+  '--disable-crash-reporter',
+  '--disable-breakpad',
+  '--no-sandbox',
   '--enable-unsafe-extension-debugging',
   `--user-data-dir=${userDataDir}`,
   'about:blank'
 ]);
 
 try {
+  await br.send('Browser.getVersion', {}, undefined, 15000);
   let extId = expectedId;
-  const loaded = await br.send('Extensions.loadUnpacked', { path: extPath }, undefined, 10000);
+  const loaded = await br.send('Extensions.loadUnpacked', { path: extPath }, undefined, 20000);
   if (loaded?.id) extId = loaded.id;
   assert.equal(extId, expectedId, 'Extension ID должен совпадать с постоянным ключом');
 

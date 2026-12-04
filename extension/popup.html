@@ -42,6 +42,8 @@
       <button id="srcDesktopBtn" class="seg-btn" type="button" data-source="desktop">Окно или экран</button>
     </div>
 
+    <div id="activeTabPreview" class="tab-preview"></div>
+
     <div class="card">
       <div class="field-row">
         <label class="label" for="presetSelect">Качество</label>
@@ -115,7 +117,10 @@
 
   <footer class="footer">
     <span id="footerWatchStatus">Сайты встреч: вкл</span>
-    <button id="footerOptionsLink" class="link-btn" type="button">Все настройки</button>
+    <div class="footer-links">
+      <button id="openFolderBtn" class="link-btn" type="button">Папка</button>
+      <button id="footerOptionsLink" class="link-btn" type="button">Настройки</button>
+    </div>
   </footer>
 
   <script src="popup.js" type="module"></script>

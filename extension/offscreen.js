@@ -158,19 +158,18 @@ async function startRecording(payload) {
       };
       micStream = await navigator.mediaDevices.getUserMedia(micConstraints);
     } catch (err) {
-      for (const t of tabStream.getTracks()) t.stop();
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        for (const t of tabStream.getTracks()) t.stop();
         const permErr = new Error('Нужно один раз разрешить доступ к микрофону.');
         permErr.code = 'MIC_PERMISSION_REQUIRED';
         throw permErr;
       }
+      // Одноразовый streamId не перезахватываем: продолжаем запись с уже полученным tabStream
       micWarning = `Микрофон недоступен (${err.name}), запись идёт без него.`;
-      // Перезахватываем вкладку, если микрофон физически отсутствует (NotFoundError)
-      tabStream = await navigator.mediaDevices.getUserMedia(displayConstraints);
     }
   }
 
-  // Собираем аудиограф: звук вкладки обязательно возвращаем в наушники пользователя!
+  // Собираем аудиограф: в наушники идёт исходный звук вкладки (100%), а ползунок меняет только уровень записи
   const audioCtx = new AudioContext();
   const dest = audioCtx.createMediaStreamDestination();
   const tabAnalyser = audioCtx.createAnalyser();
@@ -194,26 +193,26 @@ async function startRecording(payload) {
     micGain.connect(merger, 0, 0);
 
     const tabSrc = audioCtx.createMediaStreamSource(tabStream);
+    if (mediaSource === 'tab') {
+      tabSrc.connect(audioCtx.destination);
+    }
     tabGain = audioCtx.createGain();
     tabGain.gain.value = Number(settings.tabVolume ?? 1.0);
     tabSrc.connect(tabGain);
     tabGain.connect(tabAnalyser);
     tabGain.connect(merger, 0, 1);
-    if (mediaSource === 'tab') {
-      tabGain.connect(audioCtx.destination);
-    }
     merger.connect(dest);
   } else {
     if (hasTabAudio) {
       const tabSrc = audioCtx.createMediaStreamSource(tabStream);
+      if (mediaSource === 'tab') {
+        tabSrc.connect(audioCtx.destination);
+      }
       tabGain = audioCtx.createGain();
       tabGain.gain.value = Number(settings.tabVolume ?? 1.0);
       tabSrc.connect(tabGain);
       tabGain.connect(tabAnalyser);
       tabGain.connect(dest);
-      if (mediaSource === 'tab') {
-        tabGain.connect(audioCtx.destination);
-      }
     }
     if (hasMicAudio) {
       const micSrc = audioCtx.createMediaStreamSource(micStream);
@@ -236,6 +235,12 @@ async function startRecording(payload) {
     for (const aTrack of dest.stream.getAudioTracks()) {
       recordTracks.push(aTrack);
     }
+  }
+  if (recordTracks.length === 0) {
+    for (const t of tabStream.getTracks()) t.stop();
+    if (micStream) for (const t of micStream.getTracks()) t.stop();
+    await audioCtx.close().catch(() => {});
+    throw new Error('В режиме «Только звук + слайды» нужно включить хотя бы один источник звука (вкладку или микрофон).');
   }
   const combinedStream = new MediaStream(recordTracks);
 
@@ -274,12 +279,11 @@ async function startRecording(payload) {
 
   const recorder = new MediaRecorder(combinedStream, recorderOptions);
 
-  // Скрытый видеоэлемент для быстрого снятия кадров (закладки и режим авто-слайдов)
-  const videoEl = document.createElement('video');
-  videoEl.muted = true;
-  videoEl.playsInline = true;
-  videoEl.srcObject = new MediaStream(tabStream.getVideoTracks());
-  videoEl.play().catch(() => {});
+  // ImageCapture не декодирует видео вхолостую (0% лишнего CPU/GPU), кадр берётся только по требованию
+  const primaryVideoTrack = tabStream.getVideoTracks()[0] || null;
+  const imageCapture = primaryVideoTrack && typeof ImageCapture !== 'undefined'
+    ? new ImageCapture(primaryVideoTrack)
+    : null;
 
   const session = {
     recorder,
@@ -292,7 +296,7 @@ async function startRecording(payload) {
     micAnalyser,
     hasTabAudio,
     hasMicAudio,
-    videoEl,
+    imageCapture,
     opfsRoot,
     opfsHandle,
     opfsFileName,
@@ -333,7 +337,6 @@ async function startRecording(payload) {
   };
 
   // Если пользователь нажал «Закрыть доступ» в системной плашке Chrome
-  const primaryVideoTrack = tabStream.getVideoTracks()[0];
   if (primaryVideoTrack) {
     primaryVideoTrack.onended = () => {
       if (activeSession === session && !session.stopping) {
@@ -454,7 +457,12 @@ async function getLiveLevels() {
 async function captureManualFrame(label) {
   if (!activeSession) throw new Error('Запись не запущена.');
   const sec = getElapsedSec(activeSession);
-  const dataUrl = captureVideoFrame(activeSession.videoEl, 'image/png');
+  const bitmap = await grabFrameSafe(activeSession);
+  let dataUrl = null;
+  if (bitmap) {
+    dataUrl = bitmapToDataUrl(bitmap, 'image/png');
+    bitmap.close();
+  }
   const slide = {
     index: activeSession.slides.length + 1,
     sec,
@@ -477,51 +485,55 @@ async function captureManualFrame(label) {
  * В режиме «Только звук + слайды» сохраняет кадр, только если экран изменился сильнее порога.
  */
 async function checkAndCaptureAutoSlide(session) {
-  const video = session.videoEl;
-  if (!video.videoWidth || !video.videoHeight) return;
+  const bitmap = await grabFrameSafe(session);
+  if (!bitmap) return;
 
-  const sampleCanvas = new OffscreenCanvas(160, 90);
-  const ctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(video, 0, 0, 160, 90);
-  const frameData = ctx.getImageData(0, 0, 160, 90).data;
+  try {
+    const sampleCanvas = new OffscreenCanvas(160, 90);
+    const ctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0, 160, 90);
+    const frameData = ctx.getImageData(0, 0, 160, 90).data;
 
-  let diffRatio = 1;
-  if (session.lastSlideSample) {
-    let changed = 0;
-    const totalPixels = 160 * 90;
-    for (let i = 0; i < frameData.length; i += 4) {
-      const dr = Math.abs(frameData[i] - session.lastSlideSample[i]);
-      const dg = Math.abs(frameData[i + 1] - session.lastSlideSample[i + 1]);
-      const db = Math.abs(frameData[i + 2] - session.lastSlideSample[i + 2]);
-      if (dr + dg + db > 42) changed++;
+    let diffRatio = 1;
+    if (session.lastSlideSample) {
+      let changed = 0;
+      const totalPixels = 160 * 90;
+      for (let i = 0; i < frameData.length; i += 4) {
+        const dr = Math.abs(frameData[i] - session.lastSlideSample[i]);
+        const dg = Math.abs(frameData[i + 1] - session.lastSlideSample[i + 1]);
+        const db = Math.abs(frameData[i + 2] - session.lastSlideSample[i + 2]);
+        if (dr + dg + db > 42) changed++;
+      }
+      diffRatio = changed / totalPixels;
     }
-    diffRatio = changed / totalPixels;
-  }
 
-  const threshold = Number(session.settings.autoSlidesDiffThreshold ?? 0.045);
-  if (diffRatio < threshold) return;
+    const threshold = Number(session.settings.autoSlidesDiffThreshold ?? 0.045);
+    if (diffRatio < threshold) return;
 
-  session.lastSlideSample = new Uint8ClampedArray(frameData);
-  const sec = getElapsedSec(session);
-  const dataUrl = captureVideoFrame(video, 'image/jpeg', 0.88);
-  const index = session.slides.length + 1;
-  session.slides.push({
-    index,
-    sec,
-    timecode: formatDuration(sec),
-    label: `Слайд ${index}`,
-    manual: false
-  });
-
-  chrome.runtime.sendMessage({
-    type: 'OFFSCREEN_AUTO_SLIDE',
-    slide: {
+    session.lastSlideSample = new Uint8ClampedArray(frameData);
+    const sec = getElapsedSec(session);
+    const dataUrl = bitmapToDataUrl(bitmap, 'image/jpeg', 0.88);
+    const index = session.slides.length + 1;
+    session.slides.push({
       index,
       sec,
       timecode: formatDuration(sec),
-      dataUrl
-    }
-  }).catch(() => {});
+      label: `Слайд ${index}`,
+      manual: false
+    });
+
+    chrome.runtime.sendMessage({
+      type: 'OFFSCREEN_AUTO_SLIDE',
+      slide: {
+        index,
+        sec,
+        timecode: formatDuration(sec),
+        dataUrl
+      }
+    }).catch(() => {});
+  } finally {
+    bitmap.close();
+  }
 }
 
 /**
@@ -558,7 +570,6 @@ async function stopRecording(reason) {
   if (session.micStream) {
     for (const t of session.micStream.getTracks()) t.stop();
   }
-  session.videoEl.srcObject = null;
   await session.audioCtx.close().catch(() => {});
 
   const file = await session.opfsHandle.getFile();
@@ -667,13 +678,22 @@ function computeLevels(session) {
   };
 }
 
-function captureVideoFrame(videoEl, mime = 'image/png', quality = 0.92) {
-  if (!videoEl.videoWidth || !videoEl.videoHeight) return null;
+async function grabFrameSafe(session) {
+  if (!session.imageCapture) return null;
+  try {
+    return await session.imageCapture.grabFrame();
+  } catch {
+    return null;
+  }
+}
+
+function bitmapToDataUrl(bitmap, mime = 'image/png', quality = 0.92) {
+  if (!bitmap.width || !bitmap.height) return null;
   const canvas = document.createElement('canvas');
-  canvas.width = videoEl.videoWidth;
-  canvas.height = videoEl.videoHeight;
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
   return canvas.toDataURL(mime, quality);
 }
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Запись вкладок",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9XY+bjnn9tsAJOWA44rdDmEKPBEmF9wyar8KVkhaI4kn+fVwgTA6NvHiOlxB2Sw8UtZpgKYlfBVcYuudHV8eFW7nTkWpgj5NDm5U5ccHenAtMtSJtsItpf9qZ6CVfuPvoEHp/hOrmpZL21Q58Wx74QbJVi2zc+MDwz1EpxUWAAL7KlhkJv7BJaH99FY8ImIXsRCig55r9KQg/YfD/bpoDcJGbDbQHsSmEEe6tqLe2ajcFZVzWSTetYhA63JZ1pRoeCZaMuAetdoz4ss+Z3sELZwcqK+BiH1KKErqC2gpsNjfTO66ux6oCkXSU/F0HkmaLJ4cgdWJpJXCT+rFd6SUvQIDAQAB",
   "description": "Лёгкая запись конкретной вкладки или окна со звуком, сжатием лучше Win+G, поддержкой Jitsi и автообновлением с GitHub.",
   "minimum_chrome_version": "116",

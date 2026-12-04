@@ -15,6 +15,8 @@ import {
 
 const OFFSCREEN_URL = 'offscreen.html';
 const UPDATE_ALARM_NAME = 'tabRecorderAutoUpdate';
+const SESSION_KEY_RECORDING = 'tabRecorderActiveSession';
+const STORAGE_KEY_LAST_DOWNLOAD = 'tabRecorderLastDownload';
 
 let recordingState = {
   active: false,
@@ -35,8 +37,35 @@ let recordingState = {
 
 let badgeTimer = null;
 let pendingDownloads = new Map(); // downloadId -> { blobUrl, opfsFile, isPrimaryVideo }
+let notificationDownloadMap = new Map(); // notificationId -> downloadId
 let pendingReloadAfterRecording = false;
 let pendingStartAfterMicPermission = null; // { tabId, sourceType }
+let stateHydrated = false;
+
+async function persistRecordingState() {
+  try {
+    await chrome.storage.session.set({ [SESSION_KEY_RECORDING]: recordingState });
+  } catch {}
+}
+
+async function hydrateRecordingState() {
+  if (stateHydrated) return;
+  stateHydrated = true;
+  try {
+    const saved = (await chrome.storage.session.get(SESSION_KEY_RECORDING))[SESSION_KEY_RECORDING];
+    if (saved && saved.active) {
+      const live = await sendToOffscreen({ type: 'OFFSCREEN_GET_LEVELS' }).catch(() => null);
+      if (live?.ok && live.active) {
+        recordingState = { ...recordingState, ...saved };
+        startBadgeTimer();
+      } else {
+        await chrome.storage.session.remove(SESSION_KEY_RECORDING);
+      }
+    }
+  } catch {}
+}
+
+hydrateRecordingState();
 
 // --- Инициализация и расписание автообновления ---
 
@@ -73,6 +102,7 @@ async function scheduleUpdateAlarm(settings) {
 // --- Слежение за вкладками (обнаружение встреч и авто-стоп) ---
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  await hydrateRecordingState();
   if (!tab || !tab.url) return;
   const settings = await loadSettings();
 
@@ -88,21 +118,22 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       } catch {}
     }
     if (changeInfo.status === 'complete') {
-      await injectContentScript(tabId, settings, true);
+      await injectContentScript(tabId, settings, true, recordingState.startedAtMs);
     }
     return;
   }
 
-  // Детектор входа на сайт встречи (Jitsi, Zoom, Телемост и т.д.)
-  if (changeInfo.status === 'complete' && settings.meetingWatchEnabled) {
+  // Детектор входа на сайт встречи (работает и при обычной загрузке, и при SPA-переходах без перезагрузки)
+  if ((changeInfo.status === 'complete' || changeInfo.url) && settings.meetingWatchEnabled) {
     const matched = matchMeetingSite(tab.url, settings.meetingSites);
     if (matched) {
-      await injectContentScript(tabId, settings, false);
+      await injectContentScript(tabId, settings, false, 0);
     }
   }
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await hydrateRecordingState();
   if (!recordingState.active || recordingState.sourceType !== 'tab' || recordingState.tabId !== tabId) return;
   const settings = await loadSettings();
   if (settings.autoStopOnTabClose) {
@@ -110,7 +141,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
 });
 
-async function injectContentScript(tabId, settings, isRecording) {
+async function injectContentScript(tabId, settings, isRecording, recordingStartMs = 0) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -122,7 +153,8 @@ async function injectContentScript(tabId, settings, isRecording) {
       remindAgainAfterSec: settings.remindAgainAfterSec,
       jitsiTrackerEnabled: settings.jitsiTrackerEnabled,
       highlightClicks: settings.highlightClicks,
-      isRecording
+      isRecording,
+      recordingStartMs
     });
   } catch {
     // Системные страницы chrome:// или закрытая вкладка
@@ -170,10 +202,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 async function handleRuntimeMessage(message, sender) {
+  await hydrateRecordingState();
   switch (message.type) {
     case 'GET_STATE': {
       const settings = await loadSettings();
-      const updateState = (await chrome.storage.local.get(STORAGE_KEY_UPDATE_STATE))[STORAGE_KEY_UPDATE_STATE] || {};
+      const stored = await chrome.storage.local.get([STORAGE_KEY_UPDATE_STATE, STORAGE_KEY_LAST_DOWNLOAD]);
+      const updateState = stored[STORAGE_KEY_UPDATE_STATE] || {};
+      const lastDownload = stored[STORAGE_KEY_LAST_DOWNLOAD] || null;
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       let live = null;
       if (recordingState.active) {
         live = await sendToOffscreen({ type: 'OFFSCREEN_GET_LEVELS' }).catch(() => null);
@@ -185,8 +221,24 @@ async function handleRuntimeMessage(message, sender) {
         live,
         settings,
         updateState,
-        recovery
+        recovery,
+        lastDownload,
+        activeTabTitle: activeTab?.title || '',
+        activeTabUrl: activeTab?.url || ''
       };
+    }
+
+    case 'OPEN_LAST_FILE': {
+      const stored = await chrome.storage.local.get(STORAGE_KEY_LAST_DOWNLOAD);
+      const last = stored[STORAGE_KEY_LAST_DOWNLOAD];
+      if (last?.id) {
+        try {
+          chrome.downloads.show(last.id);
+          return { opened: true };
+        } catch {}
+      }
+      chrome.downloads.showDefaultFolder();
+      return { opened: true };
     }
 
     case 'START_TAB_RECORDING': {
@@ -249,12 +301,10 @@ async function handleRuntimeMessage(message, sender) {
     case 'MIC_PERMISSION_GRANTED': {
       const pending = pendingStartAfterMicPermission;
       pendingStartAfterMicPermission = null;
-      if (pending && !recordingState.active) {
-        const tab = await chrome.tabs.get(pending.tabId).catch(() => null);
-        if (tab?.id && pending.sourceType === 'tab') {
-          await startTabRecordingFlow(tab);
-        }
+      if (pending?.tabId) {
+        await chrome.tabs.update(pending.tabId, { active: true }).catch(() => {});
       }
+      notifyUser('Микрофон разрешён', 'Теперь нажмите Alt+R или кнопку записи - микрофон будет писаться в фоне.');
       return {};
     }
 
@@ -391,7 +441,7 @@ async function launchOffscreenCapture({ tab, streamId, sourceType, settings }) {
   };
 
   if (sourceType === 'tab') {
-    await injectContentScript(tab.id, settings, true);
+    await injectContentScript(tab.id, settings, true, recordingState.startedAtMs);
     chrome.tabs.sendMessage(tab.id, {
       type: 'CONTENT_RECORDING_STARTED',
       highlightClicks: settings.highlightClicks,
@@ -399,6 +449,7 @@ async function launchOffscreenCapture({ tab, streamId, sourceType, settings }) {
     }).catch(() => {});
   }
 
+  await persistRecordingState();
   startBadgeTimer();
   if (response.micWarning) {
     notifyUser('Запись началась без микрофона', response.micWarning);
@@ -452,6 +503,7 @@ async function stopRecordingFlow(reason) {
   const current = { ...recordingState };
   recordingState.active = false;
   recordingState.paused = false;
+  await persistRecordingState();
   stopBadgeTimer();
 
   // Сначала забираем участников/говорящих/чат со страницы (если вкладка ещё жива)
@@ -488,6 +540,9 @@ async function stopRecordingFlow(reason) {
     opfsFile: res.opfsFile,
     isPrimaryVideo: true
   });
+  await chrome.storage.local.set({
+    [STORAGE_KEY_LAST_DOWNLOAD]: { id: downloadId, filename: res.filename, savedAt: Date.now() }
+  });
 
   // Сохраняем заметки (закладки + участники/говорящие/чат Jitsi), если есть хоть какие-то данные
   const hasNotes =
@@ -507,8 +562,9 @@ async function stopRecordingFlow(reason) {
   const sizeMb = (res.byteSize / (1024 * 1024)).toFixed(1);
   const reasonLabel = formatStopReason(reason);
   notifyUser(
-    'Запись сохранена',
-    `${res.filename} (${formatDuration(res.durationSec)}, ${sizeMb} МБ). ${reasonLabel}`
+    'Запись сохранена (кликните, чтобы открыть папку)',
+    `${res.filename} (${formatDuration(res.durationSec)}, ${sizeMb} МБ). ${reasonLabel}`,
+    downloadId
   );
 
   return {
@@ -773,7 +829,15 @@ function formatStopReason(reason) {
   return map[reason] || '';
 }
 
-function notifyUser(title, message) {
+chrome.notifications.onClicked.addListener((notificationId) => {
+  const downloadId = notificationDownloadMap.get(notificationId);
+  if (downloadId) {
+    notificationDownloadMap.delete(notificationId);
+    try { chrome.downloads.show(downloadId); } catch {}
+  }
+});
+
+function notifyUser(title, message, downloadId = null) {
   try {
     chrome.notifications.create(
       {
@@ -782,8 +846,11 @@ function notifyUser(title, message) {
         title,
         message
       },
-      () => {
+      (id) => {
         void chrome.runtime.lastError;
+        if (id && downloadId) {
+          notificationDownloadMap.set(id, downloadId);
+        }
       }
     );
   } catch {}

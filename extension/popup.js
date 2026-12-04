@@ -12,8 +12,10 @@ import {
 const els = {
   versionBadge: document.getElementById('versionBadge'),
   openOptionsBtn: document.getElementById('openOptionsBtn'),
+  openFolderBtn: document.getElementById('openFolderBtn'),
   footerOptionsLink: document.getElementById('footerOptionsLink'),
   footerWatchStatus: document.getElementById('footerWatchStatus'),
+  activeTabPreview: document.getElementById('activeTabPreview'),
   errorBanner: document.getElementById('errorBanner'),
   recoveryBox: document.getElementById('recoveryBox'),
   recoveryMeta: document.getElementById('recoveryMeta'),
@@ -99,6 +101,16 @@ function renderState(state) {
     ? `Автоконтроль встреч: ${enabledSites} сайтов`
     : 'Автоконтроль встреч: выкл';
 
+  if (els.activeTabPreview) {
+    els.activeTabPreview.textContent = state.activeTabTitle
+      ? `Вкладка: ${state.activeTabTitle}`
+      : '';
+    els.activeTabPreview.classList.toggle('hidden', selectedSource !== 'tab' || !state.activeTabTitle);
+  }
+  if (els.openFolderBtn) {
+    els.openFolderBtn.textContent = state.lastDownload ? 'Последний файл' : 'Папка';
+  }
+
   if (state.recovery?.hasRecovery && !state.recording?.active) {
     const mb = (state.recovery.byteSize / (1024 * 1024)).toFixed(1);
     els.recoveryMeta.textContent = `${state.recovery.filename} (${mb} МБ)`;
@@ -166,6 +178,7 @@ els.srcTabBtn.addEventListener('click', () => {
   els.srcTabBtn.classList.add('active');
   els.srcDesktopBtn.classList.remove('active');
   els.startBtnText.textContent = 'Начать запись вкладки';
+  els.activeTabPreview?.classList.toggle('hidden', !els.activeTabPreview.textContent);
 });
 
 els.srcDesktopBtn.addEventListener('click', () => {
@@ -173,6 +186,7 @@ els.srcDesktopBtn.addEventListener('click', () => {
   els.srcDesktopBtn.classList.add('active');
   els.srcTabBtn.classList.remove('active');
   els.startBtnText.textContent = 'Выбрать окно или экран';
+  els.activeTabPreview?.classList.add('hidden');
 });
 
 els.presetSelect.addEventListener('change', async () => {
@@ -192,6 +206,13 @@ els.startBtn.addEventListener('click', async () => {
   showError('');
   els.startBtn.disabled = true;
   try {
+    if (currentSettings?.recordMic && navigator.permissions?.query) {
+      const perm = await navigator.permissions.query({ name: 'microphone' }).catch(() => null);
+      if (perm && perm.state === 'prompt') {
+        await chrome.tabs.create({ url: chrome.runtime.getURL('permission.html?auto=1'), active: true });
+        return;
+      }
+    }
     const type = selectedSource === 'desktop' ? 'START_DESKTOP_RECORDING' : 'START_TAB_RECORDING';
     const res = await chrome.runtime.sendMessage({ type });
     if (!res?.ok) {
@@ -259,6 +280,9 @@ els.discardRecoveryBtn.addEventListener('click', async () => {
 const openOptions = () => chrome.runtime.openOptionsPage();
 els.openOptionsBtn.addEventListener('click', openOptions);
 els.footerOptionsLink.addEventListener('click', openOptions);
+els.openFolderBtn?.addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'OPEN_LAST_FILE' }).catch(() => {});
+});
 
 initPresetSelect();
 refreshState();

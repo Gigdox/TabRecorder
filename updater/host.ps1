@@ -94,6 +94,10 @@ function Update-ViaZip([string]$repoUrl, [string]$branch) {
             return @{ ok = $true; updated = $false; oldVersion = $oldVer; newVersion = $newVer; message = "Установлена актуальная версия ($oldVer)." }
         }
         Copy-Item -Path (Join-Path $topDir.FullName "extension\*") -Destination (Join-Path $projectRoot "extension") -Recurse -Force
+        $newHostPs1 = Join-Path $topDir.FullName "updater\host.ps1"
+        if (Test-Path -LiteralPath $newHostPs1) {
+            Copy-Item -LiteralPath $newHostPs1 -Destination (Join-Path $projectRoot "updater\host.ps1") -Force
+        }
         return @{ ok = $true; updated = $true; oldVersion = $oldVer; newVersion = $newVer; message = "Обновлено до версии $newVer." }
     } catch {
         return @{ ok = $false; updated = $false; message = "Не удалось скачать обновление с GitHub: $($_.Exception.Message)" }

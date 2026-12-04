@@ -120,12 +120,14 @@
         const isHangup =
           label.includes('hangup') ||
           label.includes('leave the call') ||
+          label.includes('leave the meeting') ||
           label.includes('leave meeting') ||
           label.includes('end meeting') ||
           label.includes('покинуть') ||
           label.includes('завершить звонок') ||
           label.includes('завершить встречу') ||
-          label.includes('выйти из встречи');
+          label.includes('выйти из встречи') ||
+          (state.platform !== 'generic' && /\b(выйти|leave)\b/.test(label) && !label.includes('feedback'));
 
         if (isHangup && !state.meetingEndedSent) {
           state.meetingEndedSent = true;
@@ -401,6 +403,9 @@
       state.jitsiTrackerEnabled = Boolean(message.jitsiTrackerEnabled);
       state.highlightClicks = Boolean(message.highlightClicks);
       state.isRecording = Boolean(message.isRecording);
+      if (message.recordingStartMs) {
+        state.recordingStartMs = Number(message.recordingStartMs);
+      }
       if (state.isRecording) {
         removeMeetingBanner();
       } else if (isInActiveMeeting(detectPlatform())) {
