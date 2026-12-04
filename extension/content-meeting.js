@@ -200,50 +200,75 @@
   }
 
   /**
-   * Собирает участников, активного говорящего и чат на страницах Jitsi Meet.
+   * Собирает участников, активного говорящего и чат в Jitsi, DION и Яндекс Телемосте.
    */
   function pollJitsiData() {
-    if (!state.isRecording || !state.jitsiTrackerEnabled || state.platform !== 'jitsi') return;
+    if (!state.isRecording || !state.jitsiTrackerEnabled) return;
 
-    // 1. Участники из плиток и панели участников
-    const nameSelectors = [
-      '.displayname',
-      '[id*="participant_"] .displayname',
-      '[data-testid*="participant"] .displayname',
-      '.videocontainer .displayname'
-    ];
-    for (const el of document.querySelectorAll(nameSelectors.join(','))) {
-      const name = cleanName(el.textContent);
-      if (name) state.participants.add(name);
+    if (state.platform === 'jitsi') {
+      const nameSelectors = [
+        '.displayname',
+        '[id*="participant_"] .displayname',
+        '[data-testid*="participant"] .displayname',
+        '.videocontainer .displayname'
+      ];
+      for (const el of document.querySelectorAll(nameSelectors.join(','))) {
+        const name = cleanName(el.textContent);
+        if (name) state.participants.add(name);
+      }
+
+      const activeContainer =
+        document.querySelector('.videocontainer.dominant-speaker, .videocontainer.active-speaker, [class*="dominantSpeaker"]') ||
+        document.querySelector('#dominantSpeaker');
+      if (activeContainer) {
+        const nameEl = activeContainer.querySelector('.displayname, #dominantSpeakerAvatarContainer + div, [class*="displayName"]');
+        recordSpeakerChange(cleanName(nameEl?.textContent || activeContainer.getAttribute('aria-label')));
+      }
+
+      const chatNodes = document.querySelectorAll('.chatmessage, [data-testid="chat-message"], .messagecontainer');
+      for (const node of chatNodes) {
+        const author = cleanName(node.querySelector('.display-name, [class*="displayName"]')?.textContent) || 'Участник';
+        const text = (node.querySelector('.usermessage, [class*="messageContent"], .message')?.textContent || '').trim();
+        const ts = (node.querySelector('.timestamp, [class*="timestamp"]')?.textContent || '').trim();
+        if (!text) continue;
+        const key = `${ts}|${author}|${text}`;
+        if (!state.chatMessages.has(key)) {
+          state.chatMessages.set(key, { time: ts, author, text });
+        }
+      }
+      return;
     }
 
-    // 2. Активный говорящий (доминирующий спикер в Jitsi)
-    const activeContainer =
-      document.querySelector('.videocontainer.dominant-speaker, .videocontainer.active-speaker, [class*="dominantSpeaker"]') ||
-      document.querySelector('#dominantSpeaker');
-    if (activeContainer) {
-      const nameEl = activeContainer.querySelector('.displayname, #dominantSpeakerAvatarContainer + div, [class*="displayName"]');
-      const speaker = cleanName(nameEl?.textContent || activeContainer.getAttribute('aria-label'));
-      if (speaker && speaker !== state.lastSpeaker) {
-        state.lastSpeaker = speaker;
-        state.participants.add(speaker);
-        const sec = Math.max(0, Math.floor((Date.now() - state.recordingStartMs) / 1000));
-        state.speakerLog.push({ sec, timecode: formatSec(sec), speaker });
+    if (state.platform === 'dion' || state.platform === 'telemost') {
+      const tileSelectors = [
+        '[class*="participant" i] [class*="name" i]',
+        '[data-testid*="participant" i] [class*="name" i]',
+        '[class*="videoTile" i] [class*="name" i]',
+        '[class*="peer" i] [class*="name" i]',
+        '[class*="userName" i]',
+        '[class*="displayName" i]'
+      ];
+      for (const el of document.querySelectorAll(tileSelectors.join(','))) {
+        const name = cleanName(el.textContent);
+        if (name && name.length >= 2) state.participants.add(name);
+      }
+
+      const speakingTile = document.querySelector(
+        '[class*="speaking" i], [class*="activeSpeaker" i], [data-speaking="true"]'
+      );
+      if (speakingTile) {
+        const nameEl = speakingTile.querySelector('[class*="name" i]') || speakingTile;
+        recordSpeakerChange(cleanName(nameEl.textContent));
       }
     }
+  }
 
-    // 3. Сообщения чата (если панель чата открыта или сообщения есть в DOM)
-    const chatNodes = document.querySelectorAll('.chatmessage, [data-testid="chat-message"], .messagecontainer');
-    for (const node of chatNodes) {
-      const author = cleanName(node.querySelector('.display-name, [class*="displayName"]')?.textContent) || 'Участник';
-      const text = (node.querySelector('.usermessage, [class*="messageContent"], .message')?.textContent || '').trim();
-      const ts = (node.querySelector('.timestamp, [class*="timestamp"]')?.textContent || '').trim();
-      if (!text) continue;
-      const key = `${ts}|${author}|${text}`;
-      if (!state.chatMessages.has(key)) {
-        state.chatMessages.set(key, { time: ts, author, text });
-      }
-    }
+  function recordSpeakerChange(speaker) {
+    if (!speaker || speaker === state.lastSpeaker) return;
+    state.lastSpeaker = speaker;
+    state.participants.add(speaker);
+    const sec = Math.max(0, Math.floor((Date.now() - state.recordingStartMs) / 1000));
+    state.speakerLog.push({ sec, timecode: formatSec(sec), speaker });
   }
 
   /**
@@ -309,6 +334,13 @@
         cursor: pointer;
       }
       .btn:hover { background: #334155; }
+      .btn-rec {
+        background: #ef4444;
+        border-color: #ef4444;
+        color: #fff;
+        font-weight: 600;
+      }
+      .btn-rec:hover { background: #dc2626; }
       .toast {
         position: fixed;
         bottom: 20px;
@@ -359,13 +391,18 @@
         <span class="title">Обнаружена встреча</span>
       </div>
       <div class="desc">
-        Нажмите <span class="kbd">Alt+R</span> или значок расширения вверху, чтобы начать запись вкладки. По окончании встречи запись остановится сама.
+        Нажмите <span class="kbd">Alt+R</span> для мгновенной записи вкладки или кнопку ниже для выбора окна/вкладки. По окончании встречи запись остановится сама.
       </div>
       <div class="actions">
-        <button class="btn" data-act="snooze" type="button">Напомнить позже</button>
-        <button class="btn" data-act="dismiss" type="button">Не писать</button>
+        <button class="btn btn-rec" data-act="start" type="button">Записать</button>
+        <button class="btn" data-act="snooze" type="button">Позже</button>
+        <button class="btn" data-act="dismiss" type="button">Скрыть</button>
       </div>
     `;
+    box.querySelector('[data-act="start"]').addEventListener('click', () => {
+      box.remove();
+      chrome.runtime.sendMessage({ type: 'START_FROM_MEETING_BANNER' }).catch(() => {});
+    });
     box.querySelector('[data-act="snooze"]').addEventListener('click', () => {
       box.remove();
       if (state.remindTimer) clearTimeout(state.remindTimer);

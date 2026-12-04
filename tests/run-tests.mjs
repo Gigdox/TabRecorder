@@ -18,6 +18,7 @@ import {
   buildSafeFilename,
   estimateHourlySize,
   formatDuration,
+  isNewerVersion,
   matchMeetingSite,
   resolveCaptureProfile
 } from '../extension/shared/config.js';
@@ -124,6 +125,10 @@ test('безопасное имя файла чистит запрещённые
   assert.equal(name, '2026-12-03_14-05_Команда Jitsi Встреча 2026.mp4');
   assert.equal(formatDuration(3665), '01:01:05');
   assert.equal(formatDuration(75), '01:15');
+  assert.equal(isNewerVersion('1.0.4', '1.0.3'), true);
+  assert.equal(isNewerVersion('1.10.0', '1.2.9'), true);
+  assert.equal(isNewerVersion('1.0.4', '1.0.4'), false);
+  assert.equal(isNewerVersion('1.0.2', '1.0.4'), false);
 });
 
 console.log('3. Проверка Native Messaging Host (протокол Chrome)');

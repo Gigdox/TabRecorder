@@ -70,6 +70,21 @@ foreach ($rp in $regPaths) {
     Set-ItemProperty -Path $rp -Name "(Default)" -Value $hostManifest
 }
 
+# 2б. Регистрируем тихую фоновую задачу обновления при входе в систему и каждый час (без прав администратора)
+$autoPullPs1 = Join-Path $PSScriptRoot "auto-pull.ps1"
+if (Test-Path -LiteralPath $autoPullPs1) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $vbsLauncher = Join-Path $PSScriptRoot "silent-update.vbs"
+        $vbsContent = "CreateObject(""Wscript.Shell"").Run ""powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File """"$autoPullPs1"""""", 0, False"
+        [IO.File]::WriteAllText($vbsLauncher, $vbsContent, [Text.Encoding]::ASCII)
+        $null = & schtasks.exe /Create /F /TN "TabRecorder-AutoUpdate" /SC HOURLY /MO 1 /TR "wscript.exe `"$vbsLauncher`"" 2>&1
+    } catch {} finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
 # 3. Копируем путь к папке extension в буфер обмена и открываем страницу расширений Chrome
 if (-not $NoClipboard) {
     try { Set-Clipboard -Value $extDir } catch {}

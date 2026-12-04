@@ -10,5 +10,6 @@
 Thumbs.db
 updater/config.local.json
 updater/ru.aleksey.tabrecorder.json
+updater/silent-update.vbs
 updater/logs/
 node_modules/

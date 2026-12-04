@@ -342,6 +342,9 @@ async function startRecording(payload) {
     silenceTimer: null,
     heartbeatTimer: null,
     lastSoundMs: Date.now(),
+    everHadMicSound: false,
+    everHadTabSound: false,
+    micWarnSent: false,
     stopping: false
   };
 
@@ -393,12 +396,27 @@ async function startRecording(payload) {
     }, intervalMs);
   }
 
-  // Запускаем контроль тишины для авто-стопа
+  // Контроль тишины для авто-стопа + разовая подсказка, если микрофон случайно выключен на гарнитуре
   const silenceMin = Number(settings.autoStopSilenceMin || 0);
-  if (silenceMin > 0 && (hasTabAudio || hasMicAudio)) {
+  if (hasTabAudio || hasMicAudio) {
     session.silenceTimer = setInterval(() => {
       if (activeSession !== session || session.recorder.state !== 'recording') return;
       const levels = computeLevels(session);
+      if (levels.mic > 0.012) session.everHadMicSound = true;
+      if (levels.tab > 0.015) session.everHadTabSound = true;
+
+      if (
+        hasMicAudio &&
+        !session.micWarnSent &&
+        !session.everHadMicSound &&
+        session.everHadTabSound &&
+        getElapsedSec(session) >= 45
+      ) {
+        session.micWarnSent = true;
+        chrome.runtime.sendMessage({ type: 'OFFSCREEN_MIC_MUTED_WARNING' }).catch(() => {});
+      }
+
+      if (silenceMin <= 0) return;
       if (levels.tab > 0.015 || levels.mic > 0.015) {
         session.lastSoundMs = Date.now();
         return;

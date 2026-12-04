@@ -88,7 +88,9 @@ function updatePresetSummary(settings) {
 
 function renderState(state) {
   currentSettings = state.settings;
-  els.versionBadge.textContent = `v${state.version}`;
+  els.versionBadge.textContent = state.justUpdated
+    ? `v${state.version} · обновлено`
+    : `v${state.version}`;
   els.presetSelect.value = currentSettings.preset;
   els.tabAudioCheck.checked = Boolean(currentSettings.recordTabAudio);
   els.micCheck.checked = Boolean(currentSettings.recordMic);

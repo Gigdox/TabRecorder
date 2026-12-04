@@ -2,10 +2,12 @@
  * Общие пресеты, настройки по умолчанию и утилиты расширения «Запись вкладок».
  */
 
-export const EXTENSION_VERSION = '1.0.3';
+export const EXTENSION_VERSION = '1.0.4';
 export const NATIVE_HOST_NAME = 'ru.aleksey.tabrecorder';
 export const STORAGE_KEY_SETTINGS = 'tabRecorderSettings';
 export const STORAGE_KEY_UPDATE_STATE = 'tabRecorderUpdateState';
+export const STORAGE_KEY_SEEN_VERSION = 'tabRecorderSeenVersion';
+const SETTINGS_SCHEMA_VERSION = 2;
 
 /**
  * Пресеты качества записи: баланс чёткости текста, нагрузки на процессор и веса файла.
@@ -133,7 +135,8 @@ export const DEFAULT_SETTINGS = {
   githubRepoUrl: 'https://github.com/Gigdox/TabRecorder.git',
   githubBranch: 'main',
   autoUpdateEnabled: true,
-  autoUpdateIntervalHours: 6
+  autoUpdateIntervalHours: 1,
+  settingsSchemaVersion: SETTINGS_SCHEMA_VERSION
 };
 
 /**
@@ -262,11 +265,39 @@ export function formatDuration(totalSeconds) {
 export async function loadSettings() {
   const stored = await chrome.storage.local.get(STORAGE_KEY_SETTINGS);
   const raw = stored[STORAGE_KEY_SETTINGS] || {};
-  return {
+  const merged = {
     ...DEFAULT_SETTINGS,
     ...raw,
     meetingSites: Array.isArray(raw.meetingSites) ? raw.meetingSites : DEFAULT_MEETING_SITES
   };
+
+  // Одноразовая миграция старых дефолтов громкости и интервала автообновления
+  if (!raw.settingsSchemaVersion || raw.settingsSchemaVersion < SETTINGS_SCHEMA_VERSION) {
+    if (raw.tabVolume === 1) merged.tabVolume = DEFAULT_SETTINGS.tabVolume;
+    if (raw.micVolume === 1.15) merged.micVolume = DEFAULT_SETTINGS.micVolume;
+    if (raw.autoUpdateIntervalHours === 6) merged.autoUpdateIntervalHours = 1;
+    merged.settingsSchemaVersion = SETTINGS_SCHEMA_VERSION;
+    await chrome.storage.local.set({ [STORAGE_KEY_SETTINGS]: merged }).catch(() => {});
+  }
+
+  return merged;
+}
+
+/**
+ * Сравнивает две semver-версии: возвращает true, если candidate строго новее current.
+ */
+export function isNewerVersion(candidate, current) {
+  const parse = (v) => String(v || '').trim().replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const a = parse(candidate);
+  const b = parse(current);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x > y) return true;
+    if (x < y) return false;
+  }
+  return false;
 }
 
 /**

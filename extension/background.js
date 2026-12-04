@@ -6,8 +6,10 @@ import {
   DEFAULT_SETTINGS,
   EXTENSION_VERSION,
   NATIVE_HOST_NAME,
+  STORAGE_KEY_SEEN_VERSION,
   STORAGE_KEY_UPDATE_STATE,
   formatDuration,
+  isNewerVersion,
   loadSettings,
   matchMeetingSite,
   sanitizeFilePart
@@ -41,6 +43,7 @@ let notificationDownloadMap = new Map(); // notificationId -> downloadId
 let pendingReloadAfterRecording = false;
 let pendingStartAfterMicPermission = null; // { tabId, sourceType }
 let stateHydrated = false;
+let lastLightUpdateCheckMs = 0;
 
 async function persistRecordingState() {
   try {
@@ -73,13 +76,14 @@ chrome.runtime.onInstalled.addListener(async () => {
   const settings = await loadSettings();
   await scheduleUpdateAlarm(settings);
   await checkRecoveryOnIdle();
+  checkDiskOrRemoteUpdate({ forceRemote: false }).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   const settings = await loadSettings();
   await scheduleUpdateAlarm(settings);
   if (settings.autoUpdateEnabled) {
-    runGitHubUpdate({ silent: true }).catch(() => {});
+    checkDiskOrRemoteUpdate({ forceRemote: true }).catch(() => {});
   }
 });
 
@@ -87,7 +91,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === UPDATE_ALARM_NAME) {
     const settings = await loadSettings();
     if (settings.autoUpdateEnabled) {
-      runGitHubUpdate({ silent: true }).catch(() => {});
+      checkDiskOrRemoteUpdate({ forceRemote: true }).catch(() => {});
     }
   }
 });
@@ -95,8 +99,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 async function scheduleUpdateAlarm(settings) {
   await chrome.alarms.clear(UPDATE_ALARM_NAME);
   if (!settings.autoUpdateEnabled) return;
-  const hours = Math.max(1, Number(settings.autoUpdateIntervalHours || 6));
-  chrome.alarms.create(UPDATE_ALARM_NAME, { periodInMinutes: hours * 60 });
+  // Лёгкая автопроверка каждые 20 минут (300 байт манифеста с GitHub + сверка локального диска)
+  const mins = Math.max(15, Math.min(60, Number(settings.autoUpdateIntervalHours || 1) * 20));
+  chrome.alarms.create(UPDATE_ALARM_NAME, { periodInMinutes: mins });
 }
 
 // --- Слежение за вкладками (обнаружение встреч и авто-стоп) ---
@@ -206,9 +211,22 @@ async function handleRuntimeMessage(message, sender) {
   switch (message.type) {
     case 'GET_STATE': {
       const settings = await loadSettings();
-      const stored = await chrome.storage.local.get([STORAGE_KEY_UPDATE_STATE, STORAGE_KEY_LAST_DOWNLOAD]);
+      // Тихо сверяем версию на диске и раз в 5 минут проверяем GitHub в фоне
+      if (!recordingState.active && settings.autoUpdateEnabled) {
+        checkDiskOrRemoteUpdate({ forceRemote: false }).catch(() => {});
+      }
+      const stored = await chrome.storage.local.get([
+        STORAGE_KEY_UPDATE_STATE,
+        STORAGE_KEY_LAST_DOWNLOAD,
+        STORAGE_KEY_SEEN_VERSION
+      ]);
       const updateState = stored[STORAGE_KEY_UPDATE_STATE] || {};
       const lastDownload = stored[STORAGE_KEY_LAST_DOWNLOAD] || null;
+      const seenVersion = stored[STORAGE_KEY_SEEN_VERSION] || '';
+      const justUpdated = Boolean(seenVersion && seenVersion !== EXTENSION_VERSION);
+      if (seenVersion !== EXTENSION_VERSION) {
+        chrome.storage.local.set({ [STORAGE_KEY_SEEN_VERSION]: EXTENSION_VERSION }).catch(() => {});
+      }
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       let live = null;
       if (recordingState.active) {
@@ -217,6 +235,7 @@ async function handleRuntimeMessage(message, sender) {
       const recovery = !recordingState.active ? await checkRecoveryOnIdle() : { hasRecovery: false };
       return {
         version: EXTENSION_VERSION,
+        justUpdated,
         recording: recordingState,
         live,
         settings,
@@ -282,7 +301,23 @@ async function handleRuntimeMessage(message, sender) {
       if (!recordingState.active && sender.tab?.id) {
         chrome.action.setBadgeText({ tabId: sender.tab.id, text: '!' });
         chrome.action.setBadgeBackgroundColor({ tabId: sender.tab.id, color: '#ef4444' });
+        checkDiskOrRemoteUpdate({ forceRemote: false }).catch(() => {});
       }
+      return {};
+    }
+
+    case 'START_FROM_MEETING_BANNER': {
+      if (recordingState.active) return { alreadyActive: true };
+      const tab = sender.tab;
+      if (!tab?.id) throw new Error('Не найдена вкладка встречи.');
+      return startDesktopRecordingFlow(tab, ['tab', 'window', 'screen', 'audio']);
+    }
+
+    case 'OFFSCREEN_MIC_MUTED_WARNING': {
+      notifyUser(
+        'Проверьте микрофон',
+        'Собеседников слышно, но с вашего микрофона за 45 секунд нет звука (возможно, выключен на гарнитуре).'
+      );
       return {};
     }
 
@@ -382,11 +417,11 @@ async function startTabRecordingFlow(tab) {
   return launchOffscreenCapture({ tab, streamId, sourceType: 'tab', settings });
 }
 
-async function startDesktopRecordingFlow(tab) {
+async function startDesktopRecordingFlow(tab, sources = ['window', 'screen', 'tab', 'audio']) {
   if (recordingState.active) throw new Error('Запись уже идёт.');
   const settings = await loadSettings();
   const streamId = await new Promise((resolve, reject) => {
-    chrome.desktopCapture.chooseDesktopMedia(['window', 'screen', 'audio'], tab, (id) => {
+    chrome.desktopCapture.chooseDesktopMedia(sources, tab, (id) => {
       if (!id) {
         reject(new Error('Выбор окна или экрана отменён.'));
         return;
@@ -639,6 +674,57 @@ async function discardRecoveryFlow() {
 
 async function pingNativeUpdater() {
   return sendNativeMessage({ action: 'ping' });
+}
+
+/**
+ * Автоматическая двухуровневая проверка без кликов:
+ * 1) Если файлы на диске уже обновились (через git/планировщик/батник) - сразу перезапускает расширение.
+ * 2) Раз в 5+ минут проверяет manifest.json на GitHub (300 байт) и при появлении новой версии сам скачивает её.
+ */
+async function checkDiskOrRemoteUpdate({ forceRemote = false } = {}) {
+  // Шаг 1: сверка локального manifest.json на диске с версией в памяти
+  try {
+    const res = await fetch(chrome.runtime.getURL(`manifest.json?t=${Date.now()}`), { cache: 'no-store' });
+    if (res.ok) {
+      const diskManifest = await res.json();
+      if (diskManifest?.version && isNewerVersion(diskManifest.version, EXTENSION_VERSION)) {
+        triggerSafeReload(diskManifest.version);
+        return;
+      }
+    }
+  } catch {}
+
+  // Шаг 2: быстрая проверка удалённого manifest.json на GitHub
+  const now = Date.now();
+  if (!forceRemote && now - lastLightUpdateCheckMs < 5 * 60_000) return;
+  lastLightUpdateCheckMs = now;
+
+  const settings = await loadSettings();
+  if (!settings.autoUpdateEnabled) return;
+  const repoUrl = (settings.githubRepoUrl || '').trim();
+  const branch = (settings.githubBranch || 'main').trim();
+  const m = repoUrl.match(/github\.com[:/]([^/]+)\/([^/.]+)/i);
+  if (!m) return;
+
+  try {
+    const rawUrl = `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${branch}/extension/manifest.json?t=${now}`;
+    const res = await fetch(rawUrl, { cache: 'no-store' });
+    if (res.ok) {
+      const remoteManifest = await res.json();
+      if (remoteManifest?.version && isNewerVersion(remoteManifest.version, EXTENSION_VERSION)) {
+        await runGitHubUpdate({ silent: true, repoUrl, branch });
+      }
+    }
+  } catch {}
+}
+
+function triggerSafeReload(newVersion) {
+  if (recordingState.active || pendingDownloads.size > 0) {
+    pendingReloadAfterRecording = true;
+    return;
+  }
+  notifyUser('Запись вкладок обновлена', `Автоматически включена свежая версия ${newVersion}.`);
+  setTimeout(() => chrome.runtime.reload(), 400);
 }
 
 async function runGitHubUpdate({ silent = true, repoUrl = '', branch = '' } = {}) {

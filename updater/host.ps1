@@ -163,8 +163,18 @@ try {
 
             $pull = Run-Git @("pull", "--ff-only", "origin", $branch)
             if ($pull.Code -ne 0) {
-                Send-Reply @{ ok = $false; updated = $false; message = "Не удалось автоматически применить обновление (есть локальные правки): $($pull.Err)" }
-                exit 0
+                # Если локальных коммитов впереди origin нет, сбрасываем случайные локальные расхождения (CRLF/кэш)
+                $ahead = Run-Git @("rev-list", "origin/$branch..HEAD", "--count")
+                if ($ahead.Code -eq 0 -and $ahead.Out -eq "0") {
+                    $reset = Run-Git @("reset", "--hard", "origin/$branch")
+                    if ($reset.Code -ne 0) {
+                        Send-Reply @{ ok = $false; updated = $false; message = "Не удалось применить обновление: $($reset.Err)" }
+                        exit 0
+                    }
+                } else {
+                    Send-Reply @{ ok = $false; updated = $false; message = "Не удалось автоматически применить обновление (есть локальные коммиты): $($pull.Err)" }
+                    exit 0
+                }
             }
 
             $newVer = Get-ManifestVersion $manifestPath
